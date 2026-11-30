@@ -134,7 +134,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.53.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.54.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -757,8 +757,9 @@ def month(
     if start > current:
         raise HTTPException(status_code=404, detail="That month has not started yet")
 
+    # Only what the cost needs: the devices' share is worked out (and kept) separately.
     samples = counter_samples(
-        sorted({*COST_COUNTERS, *DEVICE_COUNTERS, *devices.ALL_COUNTERS, hotwater.TANK}),
+        COST_COUNTERS,
         start - timedelta(days=1),
         HALF_HOURLY,
         following_month(start) + timedelta(days=1),
@@ -784,15 +785,52 @@ def month(
             ),
             cost,
         ),
-        # Shared out once every few minutes: it walks the whole month, and this is asked
-        # for every few seconds.
-        "by_device": _kept.get(
-            ("month_by_device", month_key(start), int(time.time() // 300)),
-            lambda: cost_by_device(
-                samples, start, min(now, following_month(start)), cost, HALF_HOURLY_GAP
-            ),
-        ),
+        "by_device": month_by_device(month_key(start)),
     }
+
+
+MONTH_DEVICES_SECONDS = 5 * 60  # the current month's cost by device: worked out this often
+
+
+def month_by_device(key: str, fresh: bool = False) -> dict | None:
+    """The month's cost shared between the devices (see cost_by_device).
+
+    It walks the whole month, and the page asks for it every few seconds, so it is kept:
+    a month that is over until something changes it, the current month for five minutes.
+    After that the last one is still served at once, and worked out again in the
+    background, so the page never waits for it."""
+    now = datetime.now(UTC)
+    start = month_start(*map(int, key.split("-")))
+    over = following_month(start) <= now
+    return _kept.get(
+        ("month_by_device", key, db.forgotten),
+        lambda: _month_by_device(start),
+        fresh=fresh,
+        lasting=over,
+        max_age=MONTH_DEVICES_SECONDS,
+    )
+
+
+def _month_by_device(start: datetime) -> dict | None:
+    now = datetime.now(UTC)
+    samples = counter_samples(
+        sorted({*COST_COUNTERS, *DEVICE_COUNTERS, *devices.ALL_COUNTERS, hotwater.TANK}),
+        start - timedelta(days=1),
+        HALF_HOURLY,
+        following_month(start) + timedelta(days=1),
+    )
+    cost = cost_of_month(samples, start, now, schedule())
+    return cost_by_device(samples, start, min(now, following_month(start)), cost, HALF_HOURLY_GAP)
+
+
+def this_month_by_device() -> dict | None:
+    """The current month's cost by device: kept ready for the Now page."""
+    return month_by_device(month_key(local_midnight(datetime.now(UTC), local_timezone())))
+
+
+this_month_by_device.fresh = lambda: month_by_device(
+    month_key(local_midnight(datetime.now(UTC), local_timezone())), fresh=True
+)
 
 
 # --- Keeping worked-out figures ready -----------------------------------------------------------
@@ -832,16 +870,24 @@ class Kept:
             self.cleared = True
         self.wake.set()
 
-    def get(self, key: tuple, work, fresh: bool = False, lasting: bool = False):
+    def get(
+        self,
+        key: tuple,
+        work,
+        fresh: bool = False,
+        lasting: bool = False,
+        max_age: float = CACHE_SECONDS,
+    ):
         """The kept result for `key`, working it out if there is none (or `fresh` is set).
-        A `lasting` result never goes out of date by age: its key says when it would."""
+        A `lasting` result never goes out of date by age: its key says when it would. Others
+        older than `max_age` are still served, and worked out again in the background."""
         with self._lock:
             held = self._values.get(key)
             if held and not fresh:
                 if lasting:
                     return held[1]
                 age = time.monotonic() - held[0]
-                if age < CACHE_SECONDS:
+                if age < max_age:
                     return held[1]
                 if age < STALE_SECONDS:
                     self._due[key] = work
@@ -852,7 +898,7 @@ class Kept:
             with self._lock:
                 held = self._values.get(key)
                 generation = self._generation
-                if held and not fresh and time.monotonic() - held[0] < CACHE_SECONDS:
+                if held and not fresh and time.monotonic() - held[0] < max_age:
                     return held[1]
             value = work()
             with self._lock:
@@ -949,6 +995,7 @@ def keep_figures_ready(stop: threading.Event) -> None:
     opening = (
         ("", battery_size, (), True),
         ("now", heat_pump_and_weather, (), False),  # the heat pump's split and COP
+        ("now", this_month_by_device, (), False),
         ("history", device_days, (), False),  # History's cost by device
         ("history", years, (), True),
         ("history", monthly_summary, (None,), True),
@@ -1380,13 +1427,29 @@ class PlannerIn(BaseModel):
     charge_kw: float | None = Field(default=None, ge=0.5, le=100)
 
 
-@kept
+@until_midnight
 def battery_size() -> dict:
     """The battery's usable size: as entered for the planner, or else worked out from the
-    last 90 days of charging."""
+    last 90 days of charging. The estimate hardly changes from one day to the next, so it
+    is worked out once a day and stored: every page asks for it as it opens, and after a
+    restart it is there at once."""
     stored = json.loads(database().get_setting("planner") or "{}")
     if stored.get("battery_kwh"):
         return {"kwh": stored["battery_kwh"], "source": "entered"}
+    today = datetime.now(UTC).astimezone(local_timezone()).date().isoformat()
+    try:
+        saved = json.loads(database().get_setting("battery_estimate") or "{}")
+    except ValueError:
+        saved = {}
+    if saved.get("day") == today:
+        return saved["size"]
+    size = estimate_battery_size()
+    if size:  # nothing to go on yet (a new install): try again next time
+        database().set_setting("battery_estimate", json.dumps({"day": today, "size": size}))
+    return size
+
+
+def estimate_battery_size() -> dict:
     end = datetime.now(UTC)
     start = end - timedelta(days=90)
     names = [PLAN_COUNTERS["charge"], PLAN_COUNTERS["discharge"]]

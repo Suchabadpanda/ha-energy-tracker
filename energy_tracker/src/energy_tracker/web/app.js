@@ -578,7 +578,7 @@ function renderByDevice(boxId, split) {
 
 }
 
-function renderToday(today, month) {
+function renderToday(today) {
   const energy = today?.energy;
   // The heat pump's tile also says how much was heating and how much hot water.
   const hpSplit = today?.by_device?.parts?.heat_pump;
@@ -588,8 +588,11 @@ function renderToday(today, month) {
   renderTiles(document.getElementById("devices"), installed(DEVICE_TILES), readings);
   document.getElementById("devices-hint").textContent = energy ? coverageHint(energy) : "";
   renderCost("cost", "cost-hint", today?.cost, false, today?.income);
-  renderCost("month", "month-hint", month?.cost, month ? !month.is_current : false, month?.income);
   renderByDevice("cost-devices", today?.by_device);
+}
+
+function renderMonth(month) {
+  renderCost("month", "month-hint", month?.cost, month ? !month.is_current : false, month?.income);
   renderByDevice("month-devices", month?.by_device);
   if (month) {
     document.getElementById("month-title").textContent = "Cost in " + month.month;
@@ -4512,16 +4515,22 @@ function refreshEverything() {
 const sectionsSeen = new Set();
 const sectionOpen = key => !folded.has(key) && sectionsSeen.has(key);
 
+let monthAskedCount = 0;
 async function refresh() {
   const status = document.getElementById("status");
   // Today's and the month's costs are only on the Now page; every page shows the status
   // line, the storage note and any notice.
   const costs = onPage("now");
+  // The month's cost is asked for alongside, but drawn when it comes: the tiles and today's
+  // cost do not wait for it.
+  const monthAsked = ++monthAskedCount;
+  const monthCost = costs
+    ? getJson("api/month" + (selectedMonth ? "?month=" + selectedMonth : "")).catch(() => null)
+    : null;
   try {
-    const [latest, today, month, found] = await Promise.all([
+    const [latest, today, found] = await Promise.all([
       getJson("api/latest"),
       costs ? getJson("api/today").catch(() => null) : null,
-      costs ? getJson("api/month" + (selectedMonth ? "?month=" + selectedMonth : "")).catch(() => null) : null,
       getJson("api/setup").catch(() => null),
     ]);
     if (found) { setup = found; applyCurrency(found.currency); }
@@ -4536,9 +4545,11 @@ async function refresh() {
       document.getElementById("usage-section").hidden = !anyDevice;
       showNow();
       renderTiles(document.getElementById("today"), TODAY_TILES, latest);
-      renderToday(today, month);
+      renderToday(today);
     }
     showStatus();
+    // Not waited for: the charts below are asked for as soon as the tiles are drawn.
+    monthCost?.then(month => { if (monthAsked === monthAskedCount) renderMonth(month); });
   } catch (err) {
     status.textContent = "Can't reach the server (" + err.message + ")";
     status.className = "stale";

@@ -230,3 +230,25 @@ def test_today_does_not_wait_for_the_heat_pump_figures(monkeypatch):
     # Not worked out yet: none for now, and it is left to the background worker.
     assert api.heat_pump_efficiency(midnight, datetime.now(UTC)) is None
     assert started == [] and api._kept.next_due() is not None  # noqa: SLF001
+
+
+def test_the_months_cost_by_device_is_served_while_it_is_worked_out_again(monkeypatch):
+    worked = []
+    monkeypatch.setattr(
+        api, "_month_by_device", lambda start: worked.append(1) or {"n": len(worked)}
+    )
+    key = api.month_key(api.local_midnight(datetime.now(UTC), api.local_timezone()))
+    assert api.month_by_device(key) == {"n": 1}
+    # Five minutes on: the last one is served at once, and worked out again in the background.
+    monkeypatch.setattr(api, "MONTH_DEVICES_SECONDS", 0)
+    monkeypatch.setattr(api.time, "monotonic", lambda real=api.time.monotonic: real() + 600)
+    assert api.month_by_device(key) == {"n": 1} and worked == [1]
+    assert api._kept.next_due() is not None  # noqa: SLF001
+
+
+def test_the_battery_estimate_is_stored_for_the_day(monkeypatch):
+    sizes = iter([{"kwh": 16.0, "source": "estimated"}, {"kwh": 99.0, "source": "estimated"}])
+    monkeypatch.setattr(api, "estimate_battery_size", lambda: next(sizes))
+    assert api.battery_size()["kwh"] == 16.0
+    api.clear_caches()  # as after a restart
+    assert api.battery_size()["kwh"] == 16.0  # the stored one, not worked out again

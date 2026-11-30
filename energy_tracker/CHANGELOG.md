@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.54.0
+
+- **The Now page no longer stalls every five minutes.** The month's cost by device walks
+  the whole month, and was worked out again every five minutes inside the page's own
+  refresh, which waited for it before drawing anything: the tiles froze for about a second
+  on a fast PC, several on a Home Assistant Green. It is now worked out again in the
+  background, and the page is given the last one straight away. Every refresh now takes
+  under a tenth of a second.
+- **The tiles and today's cost no longer wait for the month.** The month's cost is asked
+  for alongside them and drawn when it comes, and the charts are asked for as soon as the
+  tiles are drawn.
+- **The battery's size is worked out once a day and stored.** Every page asks for it as it
+  opens; it looked through 90 days of charging the first time after each restart. A size
+  entered for the planner is used as before.
+
+### How to check this release
+
+1. Open Now and watch it for six or seven minutes: the tiles and Cost today update every
+   ten seconds without a pause, including at the five-minute marks.
+2. Restart the add-on and open Now: the tiles and Cost today appear first; Cost this month
+   may follow a moment later.
+3. Money → Planner: the battery size is the same as before.
+
 ## 0.53.0
 
 - **The Now page no longer waits for the heat pump's figures.** Today's cost asked for the

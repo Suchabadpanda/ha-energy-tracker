@@ -60,6 +60,12 @@ the current one is kept for a minute. Today's cost never waits for the heat pump
 straight after a restart or a change of settings, the **Heat pump COP today** tile is
 missing for a moment and appears on a later refresh once they are ready.
 
+The Now page's tiles and today's cost are drawn as soon as they arrive; the month's cost
+follows when it comes. The month's cost by device is worked out again every five minutes
+in the background, and the page is always given the last one at once. The battery's
+estimated size is worked out once a day and stored, so it is there straight after a
+restart.
+
 To keep long-range figures quick, the app also keeps the last reading of each energy counter
 in every half hour in a small summary, filled in as it is needed. The first time after an
 update it is filled in from all the stored readings, which can take a few seconds.
