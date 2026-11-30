@@ -133,7 +133,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.51.2", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.52.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -903,6 +903,7 @@ def keep_figures_ready(stop: threading.Event) -> None:
     opening = (
         ("", battery_size, (), True),
         ("now", heat_pump_and_weather, (), False),  # the heat pump's split and COP
+        ("history", device_days, (), False),  # History's cost by device
         ("history", years, (), True),
         ("history", monthly_summary, (None,), True),
         ("history", yearly_report, (None,), True),
@@ -2786,6 +2787,33 @@ def past_period(period: PERIOD = "day", day: date | None = None) -> dict:
             min((end - timedelta(days=1)).date(), now.astimezone(zone).date()),
             cost,
         ),
+    }
+
+
+@app.get("/api/history/devices")
+def past_period_devices(period: PERIOD = "day", day: date | None = None) -> dict:
+    """What each device cost over the History period: the days worked out for Running
+    costs by device, added up, so the two pages agree."""
+    zone = local_timezone()
+    start, end = history.period_bounds(
+        period, day or datetime.now(UTC).astimezone(zone).date(), zone
+    )
+    first, last = start.date(), (end - timedelta(days=1)).date()
+    found = device_days()
+    days = found.get("days") or {}
+    rows = [row for when, row in days.items() if first <= when <= last]
+    if not rows:
+        return {"has_data": False}
+    begun = min(days)
+    return {
+        "has_data": True,
+        "heat_pump": found["heat_pump"],
+        "ev_charger": found["ev_charger"],
+        "smart_load_label": settings().smart_load_label,
+        "days": len(rows),
+        # Set when the device readings began part-way through the period.
+        "from": begun if begun > first else None,
+        "totals": devices.total(rows),
     }
 
 

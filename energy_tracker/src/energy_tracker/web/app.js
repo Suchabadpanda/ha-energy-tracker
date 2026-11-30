@@ -1156,12 +1156,55 @@ function updateDownload(data) {
     "api/export.csv?period=" + data.period + "&day=" + data.start + "&interval=" + select.value;
 }
 
+// What each device cost over the period, one card each, like the Now page's cost by device.
+function renderHistoryDevices(data) {
+  const box = document.getElementById("history-devices");
+  const any = data?.has_data && (data.heat_pump || data.ev_charger);
+  box.hidden = !any;
+  if (!any) return;
+  const t = data.totals;
+  const parts = [
+    ["rest", "House load", "var(--house)"],
+    ...(data.ev_charger ? [["ev_charger", "EV charger", "var(--ev)"]] : []),
+    ...(data.heat_pump ? [["heat_pump", data.smart_load_label || "Heat pump", "var(--heatpump)"]] : []),
+    ...((t.battery_export_kwh ?? 0) >= 0.05 ? [["battery_export", "Battery export", "var(--battery)"]] : []),
+  ];
+  const all = parts.reduce((sum, [key]) => sum + (t[key + "_gbp"] ?? 0), 0);
+  const readings = {};
+  for (const [key] of parts) {
+    const gbp = t[key + "_gbp"] ?? 0, used = t[key + "_kwh"] ?? 0;
+    const lines = [used.toFixed(1) + " kWh" + (all > 0 ? ", " + Math.round(gbp / all * 100) + "% of the total" : "")];
+    if (used > 0) lines.push((gbp / used * 100).toFixed(1) + "p per kWh on average");
+    readings[key] = { value: gbp, note: lines.join("\n") };
+  }
+  renderTiles(document.getElementById("history-devices-tiles"),
+    parts.map(([metric, label, color]) => ({ metric, label, prefix: "£", color })), readings);
+  document.getElementById("history-devices-hint").textContent = [
+    data.from ? "From " + dayText(data.from) + ", when the device readings begin." : "",
+    "Each device pays for the electricity that supplied it: grid power at that half hour's price and battery " +
+    "power at what charging the battery cost. The standing charge and export income are left out.",
+  ].filter(Boolean).join(" ");
+}
+
+let historyDevicesAsked = 0;
+async function refreshHistoryDevices(period, day) {
+  const asked = ++historyDevicesAsked;  // only the latest answer is shown
+  try {
+    const data = await getJson("api/history/devices?period=" + period + (day ? "&day=" + day : ""));
+    if (asked === historyDevicesAsked) renderHistoryDevices(data);
+  } catch (err) {
+    if (asked === historyDevicesAsked)
+      document.getElementById("history-devices-hint").textContent = "Could not work out device costs (" + err.message + ").";
+  }
+}
+
 let historyData = null;
 async function refreshHistory() {
   if (!sectionOpen("history-heading")) return;  // fetched when the section is opened
   const period = document.getElementById("history-period").value;
   const chart = document.getElementById("history-chart");
   chart.style.opacity = 0.5;  // keep the old picture, dimmed, while the new one loads
+  refreshHistoryDevices(period, historyDay);  // alongside, so neither waits for the other
   try {
     historyData = await getJson("api/history?period=" + period + (historyDay ? "&day=" + historyDay : ""));
     renderHistory(historyData);

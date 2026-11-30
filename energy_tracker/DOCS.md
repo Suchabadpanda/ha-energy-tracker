@@ -531,6 +531,13 @@ to step back and forward, and **Latest** to return to the current period. Point 
 It is worked out from the energy counters, so it covers the whole of the stored history,
 including anything brought in by **Import older history**.
 
+**Cost by device**, under the totals, gives a card for each device over the period: the house
+load, the EV charger, the heat pump (or other smart load) and, if any was sold, battery export.
+Each card shows the cost, the kWh, its share of the total and the average price per kWh. The
+figures are the same days as **Running costs by device** on the Devices page, added up, so the
+two pages agree. They start when the device readings begin, and the standing charge and export
+income are left out. The cards are only shown where a smart load or an EV charger is fitted.
+
 **Download CSV** saves the period being viewed as a spreadsheet file, with one row per half
 hour, hour, day or month. Columns are energy in kWh for every counter collected, plus import
 cost and export credit in your currency at the rates in force at the time. The standing charge is

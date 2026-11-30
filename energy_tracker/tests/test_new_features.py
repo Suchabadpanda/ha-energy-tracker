@@ -340,6 +340,37 @@ def test_device_costs_endpoint():
     assert "ev_charger_gbp" not in year
 
 
+def test_history_cost_by_device_adds_up_the_device_days():
+    assert client.get("/api/history/devices").json()["has_data"] is False
+    api.clear_caches()
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    rows = []
+    for hours in range(24 * 10):
+        when = now - timedelta(hours=hours)
+        rows.append((when, "load_energy_total", 90000 - hours * 2.0))
+        rows.append((when, "import_energy_total", 70000 - hours * 1.0))
+        rows.append((when, "smart_load_energy_total", 30000 - hours * 0.5))
+    api.database().insert_readings(rows)
+    days = api.device_days()["days"]
+    week = client.get("/api/history/devices?period=week").json()
+    assert week["has_data"] and week["heat_pump"] and not week["ev_charger"]
+    today = datetime.now(UTC).astimezone(api.local_timezone()).date()
+    start = today - timedelta(days=today.weekday())
+    wanted = [row for day, row in days.items() if start <= day <= start + timedelta(days=6)]
+    assert week["days"] == len(wanted)
+    assert week["totals"]["heat_pump_gbp"] == pytest.approx(
+        sum(row["heat_pump_gbp"] for row in wanted), abs=0.02
+    )
+    # A day before the device readings began has nothing to show.
+    early = (min(days) - timedelta(days=1)).isoformat()
+    assert client.get(f"/api/history/devices?period=day&day={early}").json()["has_data"] is False
+    # A year that began before them says when they start.
+    assert client.get("/api/history/devices?period=year").json()["from"] in (
+        None,
+        min(days).isoformat(),
+    )
+
+
 # --- Checking a bill's rates -----------------------------------------------------------------
 
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.52.0
+
+- **History shows what each device cost over the period, one card each.** Under the
+  period's totals, **Cost by device** has a card for the house load, the EV charger, the heat
+  pump (or other smart load) and battery export when any was sold: the cost, the kWh, its
+  share of the total and the average price per kWh. It works for a day, week, month or year
+  and follows the arrows. The figures are the days already worked out for Running costs by
+  device, added up, so the two pages agree and the cards cost almost nothing to show; they
+  load alongside the chart, so neither waits for the other.
+
+### How to check this release
+
+1. History → Week: under the five tiles there is a **Cost by device** row with a card for
+   House load and Heat pump (and EV charger if one is set up).
+2. History → Month, this month: the cards' costs match this month's line under Devices →
+   Running costs by device (open the year to see the month).
+3. Step back with ‹ to before the device readings began: the cards disappear; on the period
+   they began in, the note says "From …, when the device readings begin."
+
 ## 0.51.2
 
 - **The Setup page no longer fails now and then while the database is busy.** It shows the
