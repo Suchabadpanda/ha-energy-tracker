@@ -191,3 +191,42 @@ def test_finished_months_are_kept_and_give_the_same_costs_by_year():
     api.database().forget_days()
     api.clear_caches()
     assert client.get("/api/years").json() == first
+
+
+def test_spells_found_by_their_ends_match_looking_through_all_of_them():
+    from energy_tracker import hotwater
+
+    random.seed(3)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    spells, at = [], base
+    for _ in range(300):  # a mix of short and long spells, some overlapping
+        at += timedelta(minutes=random.randint(5, 600))
+        spells.append((at, at + timedelta(minutes=random.randint(1, 480)), 1.0))
+    indexed = hotwater.Spells(spells)
+    for minutes in range(0, 300 * 600, 30):
+        a = base + timedelta(minutes=minutes)
+        b = a + timedelta(minutes=30)
+        assert hotwater.caught_up(indexed, a, b) == hotwater.caught_up(spells, a, b)
+        assert indexed.meeting(a, b) == [s for s in indexed if s[0] < b and s[1] > a]
+
+
+def test_whole_day_figures_are_kept_until_late_readings_arrive():
+    calls = []
+    figures = api.until_midnight(lambda: calls.append(1) or len(calls))
+    assert figures() == 1 and figures() == 1  # kept, however long ago it was worked out
+    assert figures.held()
+    # Readings arriving for a day already over: worked out again.
+    api.database().insert_readings(
+        [(datetime.now(UTC) - timedelta(days=3), "load_energy_total", 1.0)]
+    )
+    assert not figures.held() and figures() == 2
+
+
+def test_today_does_not_wait_for_the_heat_pump_figures(monkeypatch):
+    started = []
+    slow = api.until_midnight(lambda: started.append(1) or {"efficiency": None})
+    monkeypatch.setattr(api, "heat_pump_and_weather", slow)
+    midnight = api.local_midnight(datetime.now(UTC), api.local_timezone())
+    # Not worked out yet: none for now, and it is left to the background worker.
+    assert api.heat_pump_efficiency(midnight, datetime.now(UTC)) is None
+    assert started == [] and api._kept.next_due() is not None  # noqa: SLF001

@@ -892,7 +892,9 @@ def test_cost_today_and_this_month_are_shared_between_devices():
 
 
 def test_heat_pump_true_cost_and_hot_water_split(monkeypatch):
-    monkeypatch.setattr(api, "heat_pump_and_weather", lambda: {"warm_day_kwh": 0.5})
+    monkeypatch.setattr(
+        api, "heat_pump_and_weather", api.until_midnight(lambda: {"warm_day_kwh": 0.5})
+    )
     now = datetime.now(UTC).replace(second=0, microsecond=0)
     midnight = api.local_midnight(now, api.local_timezone())
     if now - midnight < timedelta(minutes=30):

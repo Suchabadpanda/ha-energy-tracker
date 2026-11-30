@@ -36,7 +36,7 @@ import httpx
 
 from . import weather
 from .db import Database
-from .hotwater import MIN_COVER, Tank, caught_up
+from .hotwater import MIN_COVER, Spells, Tank, caught_up
 from .usage import half_hour_slots
 
 log = logging.getLogger("heatpump")
@@ -306,7 +306,8 @@ def frozen_ends(
             return []
         pairs = zip(steps.stamps[1:], steps.values, steps.values[1:], strict=False)
         return [
-            t for t, was, now in pairs
+            t
+            for t, was, now in pairs
             if was is not None and now is not None and abs(now - was) > 1e-6
         ]
 
@@ -477,7 +478,8 @@ def split(
     climb of the flow past REHEAT_FLOW_C (flow_reheats) is hot water even if heating was on,
     unless the heating's `target` flow was that high itself.
     """
-    climbs = flow_reheats(flow, target) if flow else []
+    climbs = Spells(flow_reheats(flow, target) if flow else [])
+    spells = Spells(spells)
     days: dict[date, dict] = {}
     for piece_start, piece_end in half_hour_slots(start, end):
         day = days.setdefault(
@@ -512,9 +514,9 @@ def split(
         # a reheat draws hardest near its end (3-5 kW against 1-2 kW for the heating), so a
         # share of time would leave part of it in heating.
         spans = hot_water.runs(piece_start, piece_end)
-        spans += [(a, b) for a, b, _ in climbs]
+        spans += [(a, b) for a, b, _ in climbs.meeting(piece_start, piece_end)]
         if stale and not (heating_on is not None and heating_on > 0):
-            spans += [(a, b) for a, b, _ in spells or []]
+            spans += [(a, b) for a, b, _ in spells.meeting(piece_start, piece_end)]
         water = used_in(spans, used, piece_start, piece_end) if share > 0 else 0.0
         if water is None:
             water = kwh * share

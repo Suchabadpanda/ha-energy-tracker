@@ -126,7 +126,14 @@ def _when(seconds: int) -> datetime:
 LATE_SECONDS = 15 * 60  # readings older than this on arrival change days already kept
 
 
+# How many times kept days have been forgotten in this run: figures kept until midnight
+# (see api.until_midnight) are worked out again when it changes.
+forgotten = 0
+
+
 def _forget_days(conn: sqlite3.Connection, since: date | None = None) -> None:
+    global forgotten  # noqa: PLW0603 - a simple counter for the whole process
+    forgotten += 1
     if since is None:
         conn.execute("DELETE FROM day_figures")
     else:

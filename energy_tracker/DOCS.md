@@ -52,6 +52,14 @@ are kept ready again from then on. Which pages are in use is remembered across a
 Figures over months and years are worked out afresh every hour rather than every ten
 minutes, unless something they depend on changes (saving rates, say).
 
+Figures that only cover whole days that are over (Heat pump and the weather, Averages,
+Performance, more panels, and Before and after an upgrade) are worked out once a day,
+after midnight, and kept until something they depend on changes: saving rates or settings,
+or readings arriving late for an earlier day. So is any History period that is over;
+the current one is kept for a minute. Today's cost never waits for the heat pump's figures:
+straight after a restart or a change of settings, the **Heat pump COP today** tile is
+missing for a moment and appears on a later refresh once they are ready.
+
 To keep long-range figures quick, the app also keeps the last reading of each energy counter
 in every half hour in a small summary, filled in as it is needed. The first time after an
 update it is filled in from all the stored readings, which can take a few seconds.

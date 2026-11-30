@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.53.0
+
+- **The Now page no longer waits for the heat pump's figures.** Today's cost asked for the
+  heat pump's COP, which needs Heat pump and the weather worked out over all its history:
+  about 4 seconds on a fast PC with a year of readings, several times that on a Home
+  Assistant Green. After a restart, a change of settings or every so often when the kept
+  figures had aged, the whole Now page waited for it. Now today's cost comes straight back
+  (under a tenth of a second) and the COP tile follows once the figures are ready.
+- **Whole-day figures are worked out once a day, not every ten minutes.** Heat pump and the
+  weather was worked out afresh in the background every ten minutes although it only
+  covers days that are over, keeping the processor busy for tens of seconds at a time on a
+  small machine and slowing every page meanwhile. It, Averages, Performance, more panels
+  and Before and after an upgrade are now kept until midnight, or until something they
+  depend on changes (rates, settings, or readings arriving late for an earlier day).
+- **History keeps periods that are over.** Stepping back through past days, weeks, months
+  and years no longer works each one out again; the current period is kept for a minute.
+- **The heat pump's hot water split is quicker.** Each half hour looked through every
+  catch-up spell and every flow climb in the whole history; it now finds the few that meet
+  it directly. Heat pump and the weather is about a fifth quicker, and the figures are
+  unchanged.
+
+### How to check this release
+
+1. Restart the add-on, then open Now: the page and today's cost appear straight away. The
+   **Heat pump COP today** tile may be missing at first and appear within a minute or two.
+2. Open History, choose Year and step back a year with ‹ and forward again: the second
+   time it shows at once.
+3. Devices → Heat pump and the weather shows the same figures as before the update.
+
 ## 0.52.0
 
 - **History shows what each device cost over the period, one card each.** Under the

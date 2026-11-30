@@ -35,6 +35,7 @@ from . import (
     billreader,
     collector,
     comfort,
+    db,
     devices,
     headroom,
     heatgen,
@@ -133,7 +134,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.52.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.53.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -548,7 +549,14 @@ def heat_pump_efficiency(start: datetime, end: datetime) -> dict | None:
     Whole days come from the figures Heat pump and the weather worked out; today, so far,
     is worked out here with the same calibration. Kept for five minutes, as the page asks
     for today every few seconds.
+
+    Until Heat pump and the weather has been worked out (after a restart or a change of
+    settings) there is none: the costs are not held up for it, and it is worked out in
+    the background, ready for a later refresh.
     """
+    if not heat_pump_and_weather.held():
+        heat_pump_and_weather.soon()
+        return None
     return _kept.get(
         ("heat_pump_efficiency", start.isoformat(), int(end.timestamp() // 300)),
         lambda: _heat_pump_efficiency(start, end),
@@ -824,11 +832,14 @@ class Kept:
             self.cleared = True
         self.wake.set()
 
-    def get(self, key: tuple, work, fresh: bool = False):
-        """The kept result for `key`, working it out if there is none (or `fresh` is set)."""
+    def get(self, key: tuple, work, fresh: bool = False, lasting: bool = False):
+        """The kept result for `key`, working it out if there is none (or `fresh` is set).
+        A `lasting` result never goes out of date by age: its key says when it would."""
         with self._lock:
             held = self._values.get(key)
             if held and not fresh:
+                if lasting:
+                    return held[1]
                 age = time.monotonic() - held[0]
                 if age < CACHE_SECONDS:
                     return held[1]
@@ -851,6 +862,13 @@ class Kept:
                     self._values[key] = (time.monotonic(), value)
                     self._due.pop(key, None)
             return value
+
+    def soon(self, key: tuple, work) -> None:
+        """Have the background worker work this out, if nothing holds it yet."""
+        with self._lock:
+            if key not in self._values:
+                self._due[key] = work
+        self.wake.set()
 
     def holds(self, key: tuple) -> bool:
         with self._lock:
@@ -883,6 +901,34 @@ def kept(func):
         key(args, kwargs), lambda: func(*args, **kwargs), fresh=True
     )
     wrapper.held = lambda *args, **kwargs: _kept.holds(key(args, kwargs))
+    return wrapper
+
+
+def until_midnight(func):
+    """Like `kept`, for figures over whole days that are over: kept until midnight, as
+    nothing else can change them except what clears the caches (new rates, settings) or
+    readings arriving late for a day already past. The page and the background never wait
+    for them to be worked out again every few minutes."""
+    signature = inspect.signature(func)
+
+    def key(args: tuple, kwargs: dict) -> tuple:
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        day = datetime.now(UTC).astimezone(local_timezone()).date()
+        return (func.__name__, day, db.forgotten, *bound.arguments.items())
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        return _kept.get(key(args, kwargs), lambda: func(*args, **kwargs), lasting=True)
+
+    wrapper.fresh = lambda *args, **kwargs: _kept.get(
+        key(args, kwargs), lambda: func(*args, **kwargs), fresh=True
+    )
+    wrapper.held = lambda *args, **kwargs: _kept.holds(key(args, kwargs))
+    wrapper.soon = lambda *args, **kwargs: _kept.soon(
+        key(args, kwargs), lambda: func(*args, **kwargs)
+    )
+    wrapper.lasting = True
     return wrapper
 
 
@@ -952,8 +998,9 @@ def keep_figures_ready(stop: threading.Event) -> None:
                 if not in_use(page_key) or (func, args) in done:
                     continue
                 done.add((func, args))
-                fresh = everything and (not slow or rounds % SLOW_ROUNDS == 0)
-                if slow and everything and not fresh and func.held(*args):
+                lasting = getattr(func, "lasting", False)
+                fresh = everything and not lasting and (not slow or rounds % SLOW_ROUNDS == 0)
+                if (slow or lasting) and everything and not fresh and func.held(*args):
                     continue  # kept, and not due to be worked out again yet
                 # After a change, anything the page has already asked for again is kept.
                 attempt(lambda f=func, a=args, e=fresh: f.fresh(*a) if e else f(*a))
@@ -1498,7 +1545,7 @@ def save_panel_settings(body: PanelsIn) -> dict:
 
 
 @app.get("/api/panels")
-@kept
+@until_midnight
 def more_panels() -> dict:
     """What extra panels, with today's inverter or a bigger one, would have saved in a year."""
     zone = local_timezone()
@@ -1728,7 +1775,7 @@ def save_upgrade_settings(body: UpgradeIn) -> dict:
 
 
 @app.get("/api/upgrade")
-@kept
+@until_midnight
 def upgrade_comparison(
     days: Annotated[str, Query(pattern="^(30|60|90)$")] = "60",
 ) -> dict:
@@ -1954,7 +2001,7 @@ def clear_heating_design() -> dict:
 
 
 @app.get("/api/heating")
-@kept
+@until_midnight
 def heat_pump_and_weather() -> dict:
     """The heat pump's daily use set against the outdoor temperature."""
     design = heating_design()
@@ -2134,7 +2181,7 @@ def device_costs() -> dict:
 
 
 @app.get("/api/averages")
-@kept
+@until_midnight
 def daily_averages() -> dict:
     """Averages per day by month and by year, with the devices, costs and the weather."""
     zone = local_timezone()
@@ -2196,7 +2243,7 @@ def averages_for(start: datetime, end: datetime, device_rows: dict) -> dict:
 
 
 @app.get("/api/performance")
-@kept
+@until_midnight
 def system_performance(
     period: Annotated[str, Query(pattern="^(30d|90d|12m|all)$")] = "12m",
 ) -> dict:
@@ -2761,7 +2808,23 @@ def history_rows(period: str, day: date | None, interval: str) -> tuple[datetime
 
 @app.get("/api/history")
 def past_period(period: PERIOD = "day", day: date | None = None) -> dict:
-    """Energy and cost for the day, week, month or year containing `day` (default today)."""
+    """Energy and cost for the day, week, month or year containing `day` (default today).
+
+    A period that is over is kept until something it depends on changes (rates, settings,
+    readings arriving late); the current one for a minute, so stepping back and forth
+    through the periods does not work each one out again."""
+    zone = local_timezone()
+    now = datetime.now(UTC)
+    start, end = history.period_bounds(period, day or now.astimezone(zone).date(), zone)
+    over = end <= local_midnight(now, zone)
+    return _kept.get(
+        ("history", period, start.date(), db.forgotten, over or int(time.time() // 60)),
+        lambda: _past_period(period, day),
+        lasting=over,
+    )
+
+
+def _past_period(period: str, day: date | None) -> dict:
     zone = local_timezone()
     now = datetime.now(UTC)
     start, end, data = history_rows(period, day, history.VIEW_INTERVAL[period])

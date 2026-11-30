@@ -85,10 +85,43 @@ def catch_ups(samples: list[tuple[datetime, float]]) -> list[tuple[datetime, dat
     return found
 
 
-def caught_up(spells: list | None, start: datetime, end: datetime) -> float:
-    """Share of [start, end) inside a catch-up spell (0 if none)."""
+class Spells:
+    """Spells (start, end, ...) sorted by their ends, so the few that meet a half hour are
+    found without looking through every one of a year's."""
+
+    def __init__(self, spells) -> None:
+        if isinstance(spells, Spells):
+            spells = spells.items
+        self.items = sorted(spells or [], key=lambda spell: spell[1])
+        self.ends = [spell[1] for spell in self.items]
+        self.longest = max((b - a for a, b, *_ in self.items), default=timedelta(0))
+
+    def __bool__(self) -> bool:
+        return bool(self.items)
+
+    def __iter__(self):
+        return iter(self.items)
+
+    def meeting(self, start: datetime, end: datetime) -> list:
+        """The spells that overlap [start, end)."""
+        found = []
+        index = bisect_right(self.ends, start)  # the first ending after `start`
+        # No spell is longer than the longest, so once one ends that long after `end`, the
+        # rest begin after it too.
+        while index < len(self.items) and self.ends[index] - self.longest < end:
+            if self.items[index][0] < end:
+                found.append(self.items[index])
+            index += 1
+        return found
+
+
+def caught_up(spells, start: datetime, end: datetime) -> float:
+    """Share of [start, end) inside a catch-up spell (0 if none). `spells` is a list, or a
+    Spells for speed when asked about many half hours."""
     if not spells or end <= start:
         return 0.0
+    if isinstance(spells, Spells):
+        spells = spells.meeting(start, end)
     inside = 0.0
     for a, b, _ in spells:
         low, high = max(a, start), min(b, end)
@@ -115,6 +148,7 @@ def split(
     which case `ev_on_circuit` takes the EV charger's use off it, half hour by half hour).
     Days with too few tank readings are left out, to be estimated instead.
     """
+    spells = Spells(spells)
     days: dict[date, dict] = {}
     for piece_start, piece_end, a, b in half_hour_pieces(start, end):
         day = days.setdefault(
