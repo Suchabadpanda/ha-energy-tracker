@@ -65,6 +65,10 @@ class Tariff:
     # Published prices in pence per kWh including VAT, by the start of each half hour
     # (seconds since 1970).
     slot_prices: Mapping[int, float] | None = field(default=None, compare=False, repr=False)
+    # True when slot_prices were recorded from a Home Assistant price sensor (a time-of-use
+    # tariff with extra cheap slots): they price import, but the day and cheap rates stay
+    # the bands', not the day's average.
+    live_rates: bool = field(default=False, compare=False)
     _by_day: dict = field(default_factory=dict, compare=False, repr=False)
 
     @property
@@ -86,7 +90,7 @@ class Tariff:
 
     def _published_on(self, local_time: datetime) -> list[float]:
         """That local day's published prices, cheapest first (empty if there are none)."""
-        if not self.slot_prices:
+        if not self.slot_prices or self.live_rates:
             return []
         day = local_time.date()
         if day not in self._by_day:
@@ -130,6 +134,7 @@ def build_tariff(
     dynamic: str = "",
     slot_prices: Mapping[int, float] | None = None,
     fixed_until: date | str | None = None,
+    live_rates: bool = False,
     **_: object,
 ) -> Tariff:
     """Create a Tariff, checking that the import bands cover the whole day exactly once."""
@@ -159,7 +164,8 @@ def build_tariff(
         effective_from=effective_from,
         vat_percent=float(vat_percent),
         dynamic=dynamic or "",
-        slot_prices=slot_prices if dynamic else None,
+        slot_prices=slot_prices if dynamic or live_rates else None,
+        live_rates=bool(live_rates and not dynamic and slot_prices),
         fixed_until=date.fromisoformat(fixed_until)
         if isinstance(fixed_until, str)
         else fixed_until,

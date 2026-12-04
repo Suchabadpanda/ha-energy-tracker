@@ -31,7 +31,13 @@ def load_periods(db: Database) -> list[Tariff]:
     if not rows:
         db.save_tariff_row(_row(load_tariff(BUNDLED_TARIFF_FILE)))
         rows = db.tariff_rows()
-    return [build_tariff(**row, slot_prices=prices.for_row(db, row)) for row in rows]
+    live = prices.slot_prices(db, prices.ha_source) if prices.ha_source else None
+    return [
+        build_tariff(**row, slot_prices=prices.for_row(db, row))
+        if row.get("dynamic") or not live
+        else build_tariff(**row, slot_prices=live, live_rates=True)
+        for row in rows
+    ]
 
 
 def load_schedule(db: Database) -> Schedule:

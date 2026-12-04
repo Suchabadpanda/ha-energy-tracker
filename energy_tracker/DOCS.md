@@ -238,6 +238,23 @@ published for it, so past price changes are included.
 - Only a tariff code and a region letter are sent to Octopus Energy.
 - Performance treats the cheapest four hours of each day as that day's cheap rate.
 
+### Following a Home Assistant price sensor
+
+Some tariffs add cheap times at short notice, such as E.ON Next Drive Smart's extra
+charging slots, when the whole house is charged the cheap rate. To price these, point the
+app at a Home Assistant sensor that gives the import price right now, in pounds per kWh:
+
+- `import_rate_entity`: the price sensor. Every half hour is priced at what it showed a
+  quarter of an hour in, recorded from Home Assistant's history every 15 minutes (back to
+  when readings began, up to 29 days).
+- `smart_slot_schedule_entity` and `smart_slot_rate_entity` (optional): a sensor whose
+  `schedule` attribute lists the planned slots (`[{start, end}]`) and the slot rate. Half
+  hours in a planned slot are priced ahead, then replaced by what really happened.
+
+The rates you type in are still used for anything with no recorded price, and for the
+day and cheap rates that savings and Performance compare against. A tariff following
+Octopus's published prices ignores the sensor.
+
 ## Costs by year
 
 On the History page: every year's import, import cost, export credit, standing charge, net

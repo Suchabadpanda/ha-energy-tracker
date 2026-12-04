@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.55.0
+
+- **Import can be priced from a Home Assistant price sensor.** For tariffs that add cheap
+  times at short notice, such as E.ON Next Drive Smart's extra charging slots (the whole
+  house gets the cheap rate during one), set `import_rate_entity` to a sensor giving the
+  price right now in pounds per kWh. Every half hour is then priced at what that sensor
+  showed, recorded from Home Assistant's history every 15 minutes, so costs and the money
+  pages count slot time as cheap. `/api/tariffs` marks such periods `live_rates`, so Panda
+  Dashboard prices car charging sessions from the same sensor. Half hours with nothing
+  recorded (before the sensor existed, or beyond Home Assistant's history) use the rates
+  you typed in, as before.
+- **Planned slots are priced ahead.** With `smart_slot_schedule_entity` (a sensor whose
+  `schedule` attribute lists `{start, end}` slots) and `smart_slot_rate_entity`, half hours
+  in a planned slot are stored at the slot rate before they happen, and replaced by what
+  the price sensor really showed once they pass. A slot that is cancelled is dropped.
+- The day rate and cheap rate used for savings and Performance stay those of the rates you
+  typed in, so a cheap slot doesn't change what "peak" means.
+
+### How to check this release
+
+1. In the add-on's **Configuration** tab set `import_rate_entity` (e.g.
+   `sensor.eon_import_rate_now`), and optionally the two slot entities. Restart the app.
+2. Within a minute the log shows no "Could not record prices" warning, and **Settings →
+   Tariff rates** prices any planned slot hours at the slot rate.
+3. After a slot, the hours it covered show at the cheap rate in today's and yesterday's
+   costs.
+
 ## 0.54.0
 
 - **The Now page no longer stalls every five minutes.** The month's cost by device walks

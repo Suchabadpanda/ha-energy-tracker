@@ -505,6 +505,13 @@ class Database:
             ).fetchone()
         return row[0], row[1]
 
+    def delete_slot_prices_after(self, source: str, time: int) -> int:
+        """Drop a source's prices for half hours starting after `time` (planned ones)."""
+        with closing(self._connect()) as conn, conn:
+            return conn.execute(
+                "DELETE FROM slot_prices WHERE source = ? AND time > ?", (source, int(time))
+            ).rowcount
+
     def delete_slot_prices_except(self, sources: Iterable[str]) -> int:
         """Drop prices no tariff uses any more."""
         keep = list(sources)

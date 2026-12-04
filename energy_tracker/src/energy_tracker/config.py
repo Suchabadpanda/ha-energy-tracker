@@ -121,6 +121,14 @@ class Settings:
     # view only. edit_users names people (username, display name or id) always allowed.
     edit_access: str = "admins"
     edit_users: tuple[str, ...] = ()
+    # A Home Assistant sensor giving the import price right now, in GBP (or other main unit)
+    # per kWh. When set, import is priced at what it showed, half hour by half hour, so
+    # extra cheap slots (E.ON Next Drive Smart) count as cheap. Optional: a sensor whose
+    # `schedule` attribute lists planned slots ([{start, end}]) and the slot rate, so
+    # planned slots are priced ahead.
+    import_rate_entity: str = ""
+    smart_slot_schedule_entity: str = ""
+    smart_slot_rate_entity: str = ""
 
     @property
     def collecting(self) -> bool:
@@ -191,6 +199,9 @@ def load_settings() -> Settings:
             edit_users=tuple(
                 str(n).strip() for n in (options.get("edit_users") or []) if str(n).strip()
             ),
+            import_rate_entity=str(options.get("import_rate_entity") or "").strip(),
+            smart_slot_schedule_entity=str(options.get("smart_slot_schedule_entity") or "").strip(),
+            smart_slot_rate_entity=str(options.get("smart_slot_rate_entity") or "").strip(),
         )
 
     ha_url = env.get("HA_URL", "").strip().rstrip("/")
@@ -218,4 +229,7 @@ def load_settings() -> Settings:
         heating_mode_entity=(env.get("HEATING_MODE_ENTITY") or "").strip(),
         flow_temperature_entity=(env.get("FLOW_TEMPERATURE_ENTITY") or "").strip(),
         ev_on_smart_load=_flag(env.get("EV_ON_SMART_LOAD"), True),
+        import_rate_entity=(env.get("IMPORT_RATE_ENTITY") or "").strip(),
+        smart_slot_schedule_entity=(env.get("SMART_SLOT_SCHEDULE_ENTITY") or "").strip(),
+        smart_slot_rate_entity=(env.get("SMART_SLOT_RATE_ENTITY") or "").strip(),
     )

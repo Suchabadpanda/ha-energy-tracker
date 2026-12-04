@@ -37,6 +37,7 @@ from . import (
     comfort,
     db,
     devices,
+    ha_prices,
     headroom,
     heatgen,
     heating,
@@ -105,6 +106,8 @@ async def lifespan(_: FastAPI):
     """Start the collector alongside the web server, and stop it cleanly on shutdown."""
     stop = threading.Event()
     thread = None
+    # Import prices recorded from a Home Assistant sensor, if one is set (see ha_prices.py)
+    prices.ha_source = ha_prices.source_for(settings().import_rate_entity)
     if settings().collecting:
         metrics = list(metrics_by_name().values())
         thread = threading.Thread(
@@ -122,7 +125,7 @@ async def lifespan(_: FastAPI):
     threading.Thread(target=keep_figures_ready, args=(stop,), name="figures", daemon=True).start()
     threading.Thread(
         target=prices.run,
-        args=(database(), stop, price_refresh, prices_wanted_from, clear_caches),
+        args=(database(), stop, price_refresh, prices_wanted_from, clear_caches, settings()),
         name="prices",
         daemon=True,
     ).start()
@@ -134,7 +137,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.54.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.55.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -1202,6 +1205,8 @@ def tariff_json(tariff: Tariff) -> dict:
     return {
         "dynamic": tariff.dynamic,
         "published": published_prices(tariff.dynamic),
+        # Import follows a Home Assistant price sensor (ha_prices.py) where it was recorded
+        "live_rates": tariff.live_rates,
         "fixed_until": tariff.fixed_until,
         "effective_from": tariff.effective_from,
         "name": tariff.name,
