@@ -129,6 +129,8 @@ their own mean cheaper or better, and dearer or a problem.
 | `hot_water_mode_entity` | (empty) | An entity that is on (anything but `off`) only while the heat pump heats the hot water, such as Samsung's `water_heater.heat_pump`. Splits its electricity into hot water and heating exactly. |
 | `heating_mode_entity` | (empty) | An entity that is `heat` while space heating is switched on, such as `climate.heat_pump_indoor1`. Its `current_temperature` is read as the flow temperature. |
 | `flow_temperature_entity` | (empty) | Only if the flow temperature is a separate sensor rather than the heating entity's current temperature. |
+| `heat_meter_heating_entity` | (empty) | A heat meter's lifetime kWh of heat given out while space heating (net of defrosts), such as a Home Assistant integral of the measured heat output. Set with `heat_meter_hot_water_entity`. See **Measured with a heat meter** below. |
+| `heat_meter_hot_water_entity` | (empty) | The same meter's lifetime kWh of heat given out while heating the hot water. |
 | `ev_on_smart_load` | true | On if the EV charger is wired through smart load port 1. Its use is then taken off the smart load figure. Turn off if the charger is on its own circuit. |
 | `edit_access` | admins | Who can save or delete anything (rates, bills, income, notes, settings, restores, imports): `admins` (Home Assistant administrators and the owner), `owner` (only the owner) or `everyone`. Everyone else signed into Home Assistant can still open the app and look. |
 | `edit_users` | (empty) | Home Assistant users (username or display name) who can always make changes, whatever `edit_access` says. |
@@ -407,6 +409,24 @@ The **Predicted SCOP** tile, also a dashed line on the chart, is where this year
 the predicted heat for the year (see Heat generated) over the predicted electricity, which is
 fitted to the weather the same way. Days still to come are predicted from their usual
 temperatures, so the winter ahead, when the heat pump works harder, is allowed for.
+
+### Measured with a heat meter
+
+With `heat_meter_heating_entity` and `heat_meter_hot_water_entity` set, each whole day the
+meter covers (no gap of more than 20 minutes in its readings) uses the heat it measured,
+for heating and for hot water, instead of the model. Its electricity is still split by the
+heat pump's modes, so set `hot_water_mode_entity` to the same signal the meter splits on.
+Today so far is measured too.
+
+The metered days also calibrate the model for the days before the meter: once they hold
+10 kWh or more of heating electricity, the share of the ideal efficiency (eta) is the
+meter's heat over the ideal heat at those days' flow and outdoor temperatures, and with
+3 kWh or more of hot water electricity, the hot water COP is the meter's. These replace the
+design, entered or typical figures, so the months before the meter are estimated from how
+this heat pump really performs, and a year's SCOP adds the measured and estimated days
+together (all the heat over all the electricity). The tables show how many days were
+metered. Meters reset or replaced (a fall of more than 0.5 kWh in a day) leave that day out;
+smaller falls are defrosts taking heat back, and count against the day.
 
 ### Heat generated
 

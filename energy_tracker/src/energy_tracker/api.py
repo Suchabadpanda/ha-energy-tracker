@@ -59,7 +59,14 @@ from . import (
     upgrade,
     weather,
 )
-from .config import Metric, Settings, load_metrics, load_settings
+from .config import (
+    HEAT_METER_HEATING,
+    HEAT_METER_HOT_WATER,
+    Metric,
+    Settings,
+    load_metrics,
+    load_settings,
+)
 from .costs import combine
 from .db import Database
 from .tariff import Schedule, Tariff, build_tariff
@@ -84,7 +91,14 @@ def database() -> Database:
 
 @lru_cache
 def metrics_by_name() -> dict[str, Metric]:
-    return {m.name: m for m in load_metrics(heat_pump_entity=settings().heat_pump_energy_entity)}
+    return {
+        m.name: m
+        for m in load_metrics(
+            heat_pump_entity=settings().heat_pump_energy_entity,
+            heat_meter_heating_entity=settings().heat_meter_heating_entity,
+            heat_meter_hot_water_entity=settings().heat_meter_hot_water_entity,
+        )
+    }
 
 
 def local_timezone():
@@ -594,6 +608,13 @@ def _heat_pump_efficiency(start: datetime, end: datetime) -> dict | None:
             measured, runs = split_by_modes(modes, outdoor, midnight, end, litres)
             today = midnight.date()
             outside = [v for t, v in outdoor if t >= midnight]
+            meter = heat_meter_readings(midnight, end)
+            metered_today = None
+            if meter and all(meter):
+                # Up to the latest reading, a few seconds old, if it is recent.
+                upto = min(end, *(series[-1][0] for series in meter))
+                if end - upto <= heatpump.METER_GAP:
+                    metered_today = heatpump.metered_between(*meter, midnight, upto)
             live = heatpump.estimate(
                 {},
                 {today: sum(outside) / len(outside)} if outside else {},
@@ -604,6 +625,7 @@ def _heat_pump_efficiency(start: datetime, end: datetime) -> dict | None:
                 today,
                 litres,
                 calibration=found,
+                metered={today: metered_today} if metered_today else None,
             )
             days += live["daily"]
     if not days:
@@ -614,10 +636,25 @@ def _heat_pump_efficiency(start: datetime, end: datetime) -> dict | None:
     )
     summary["eta_source"] = found.get("eta_source")
     summary["hot_water_cop_source"] = found.get("hot_water_cop_source")
+    summary["metered_from"] = found.get("metered_from")
     return summary
 
 
 MODE_BUCKET = 120  # seconds: the heat pump's modes, averaged over two minutes
+METER_BUCKET = 300  # seconds: a heat meter's readings, one every five minutes is plenty
+HEAT_METERS = [HEAT_METER_HEATING, HEAT_METER_HOT_WATER]
+
+
+def heat_meter_readings(start: datetime, end: datetime) -> list[list] | None:
+    """The heat meter's two lifetime readings (heating, hot water) from a little before
+    `start` to a little after `end`; None without a heat meter in the options."""
+    if not all(name in metrics_by_name() for name in HEAT_METERS):
+        return None
+    if not database().first_time(HEAT_METER_HEATING):
+        return None
+    pad = heatpump.METER_GAP
+    found = database().last_in_buckets(HEAT_METERS, start - pad, end + pad, METER_BUCKET)
+    return [found[name] for name in HEAT_METERS]
 
 
 def mode_readings(start: datetime) -> tuple[dict[str, list], list]:
@@ -2118,6 +2155,8 @@ def heat_pump_and_weather() -> dict:
         measured_modes, runs = split_by_modes(modes, outdoor, modes_from, end, litres)
     yesterday = (end - timedelta(days=1)).astimezone(zone).date()
     if measured_modes:
+        meter = heat_meter_readings(start, end)
+        metered = heatpump.metered_heat(*meter, start, end, zone) if meter else {}
         result["efficiency"] = heatpump.estimate(
             used,
             temperature,
@@ -2128,6 +2167,7 @@ def heat_pump_and_weather() -> dict:
             yesterday,
             litres,
             design=design,
+            metered=metered,
         )
         result["heat_generated"] = heatgen.summary(
             result["efficiency"]["daily"],

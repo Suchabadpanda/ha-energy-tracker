@@ -13,6 +13,9 @@ Without a heat meter, the heat it gave out has to be estimated:
   the top is still hot, and that would count the whole tank as rising from the sensor's
   reading. Given the sensor's height, the tank is taken in two parts (see reheat_heat), and
   given the heat pump's output, no reheat can be credited with more than it could make.
+* With a heat meter (the heat_meter_* options), whole days it covers use the heat it
+  measured, and those days set eta and the hot water COP for every day before it, so the
+  modelled months and the metered ones add up to one SCOP.
 * Heating: modelled. A heat pump's efficiency follows the "lift" between the outdoor air
   and the water it sends round the radiators, as a share (eta) of the ideal Carnot figure.
   Eta comes from the design SCOP and design flow temperature (worked back over the SCOP
@@ -60,6 +63,13 @@ RECENT_RUNS = 10  # the hot water COP is measured on the latest reheats only
 TOP_LOOKBACK = timedelta(hours=30)  # the last reheat's peak, for the top of the tank
 DEFAULT_ETA = 0.45  # typical for a modern inverter heat pump
 ETA_RANGE = (0.3, 0.75)  # a design SCOP or entered share outside this is not believable
+# Eta measured by a heat meter: wider, as it is a measurement, not a typed-in figure (short
+# cycling at low flow temperatures can give well under 0.3). Outside it the meter is wrong.
+METERED_ETA_RANGE = (0.15, 0.8)
+METER_GAP = timedelta(minutes=20)  # heat meter readings further apart leave a day uncovered
+METER_RESET_KWH = 0.5  # a day's heat this far below zero is a meter reset, not defrosts
+MIN_METERED_HEATING_KWH = 10.0  # heating electricity on metered days behind a metered eta
+MIN_METERED_HOT_WATER_KWH = 3.0  # and hot water electricity behind a metered hot water COP
 # EN 14825 average climate: hours a year at each outdoor temperature (°C), the basis of SCOP.
 SCOP_CLIMATE_HOURS = {
     -10: 1,
@@ -225,6 +235,132 @@ def backfill(
         added += db.insert_readings((when, metric, value) for when, value in fill_in(changes, now))
         db.set_setting(done, now.isoformat())
     return added
+
+
+# --- A heat meter ------------------------------------------------------------------------------
+
+
+def _meter_at(stamps: list[float], values: list[float], moment: float) -> float | None:
+    """A meter's reading at a moment, in a straight line between the readings either side;
+    None unless there are readings within METER_GAP on both sides."""
+    index = bisect_left(stamps, moment)
+    if index < len(stamps) and stamps[index] == moment:
+        return values[index]
+    if index == 0 or index == len(stamps):
+        return None
+    s0, s1 = stamps[index - 1], stamps[index]
+    if s1 - s0 > METER_GAP.total_seconds():
+        return None
+    return values[index - 1] + (values[index] - values[index - 1]) * (moment - s0) / (s1 - s0)
+
+
+def _covered(stamps: list[float], start: float, end: float) -> bool:
+    """True if no two readings (counting the ones either side of the period) are more than
+    METER_GAP apart between `start` and `end`."""
+    low = max(0, bisect_right(stamps, start) - 1)
+    high = min(len(stamps), bisect_left(stamps, end) + 1)
+    inside = stamps[low:high]
+    if not inside or inside[0] > start or inside[-1] < end:
+        return False
+    gap = METER_GAP.total_seconds()
+    return all(b - a <= gap for a, b in zip(inside, inside[1:], strict=False))
+
+
+def _meters(*series: list[tuple[datetime, float]]) -> list[tuple[list[float], list[float]]]:
+    found = []
+    for samples in series:
+        points = sorted((t.astimezone(UTC).timestamp(), v) for t, v in samples)
+        found.append(([t for t, _ in points], [v for _, v in points]))
+    return found
+
+
+def _between(meters: list, start: datetime, end: datetime) -> dict | None:
+    """Heat from each meter between two moments, or None unless both cover all of it."""
+    first, last = start.timestamp(), end.timestamp()
+    heats = []
+    for stamps, values in meters:
+        if not _covered(stamps, first, last):
+            return None
+        before, after = _meter_at(stamps, values, first), _meter_at(stamps, values, last)
+        if before is None or after is None or after - before < -METER_RESET_KWH:
+            return None
+        heats.append(after - before)
+    return {"heating_heat_kwh": heats[0], "hot_water_heat_kwh": heats[1]}
+
+
+def metered_between(
+    heating: list[tuple[datetime, float]],
+    hot_water: list[tuple[datetime, float]],
+    start: datetime,
+    end: datetime,
+) -> dict | None:
+    """A heat meter's heat between two moments (today so far, say), as metered_heat gives
+    a day's; None unless both meters cover all of it."""
+    return _between(_meters(heating, hot_water), start, end)
+
+
+def metered_heat(
+    heating: list[tuple[datetime, float]],
+    hot_water: list[tuple[datetime, float]],
+    start: datetime,
+    end: datetime,
+    timezone: ZoneInfo,
+) -> dict[date, dict]:
+    """Each whole local day's heat from a heat meter's two lifetime readings (heating, hot
+    water): {"heating_heat_kwh", "hot_water_heat_kwh"} for the days both meters cover.
+
+    The raw differences, not a Counter's: the meters fall a little during defrosts, and
+    that heat really is taken back. A fall bigger than METER_RESET_KWH is a meter that was
+    reset or replaced, and that day is left out.
+    """
+    meters = _meters(heating, hot_water)
+    found: dict[date, dict] = {}
+    day = start.astimezone(timezone).date()
+    while True:
+        a = datetime.combine(day, datetime.min.time(), timezone)
+        b = datetime.combine(day + timedelta(days=1), datetime.min.time(), timezone)
+        if b > end:
+            break
+        if a >= start:
+            heat = _between(meters, a, b)
+            if heat is not None:
+                found[day] = heat
+        day += timedelta(days=1)
+    return found
+
+
+def from_meter(tuned: dict, metered: dict[date, dict], measured: dict[date, dict]) -> dict:
+    """Eta and the hot water COP set from the days a heat meter covers (and the heat pump's
+    modes split): the heat it measured over the electricity, against the ideal efficiency
+    at those days' flow temperatures. Figures without enough behind them are left alone."""
+    result = dict(tuned)
+    heat = ideal_heat = heating_kwh = water_heat = water_kwh = 0.0
+    days = 0
+    for day, meter in metered.items():
+        row = measured.get(day)
+        if not row:
+            continue
+        days += 1
+        water_heat += meter["hot_water_heat_kwh"]
+        water_kwh += row["hot_water_kwh"]
+        if row["heating_kwh"] > 0 and row["ideal_kwh"] >= 0.5 * row["heating_kwh"]:
+            heat += meter["heating_heat_kwh"]
+            ideal_heat += row["heating_kwh"] * row["ideal"] / row["ideal_kwh"]
+            heating_kwh += row["heating_kwh"]
+    result["metered_days"] = days
+    if heating_kwh >= MIN_METERED_HEATING_KWH and ideal_heat > 0:
+        eta = heat / ideal_heat
+        if METERED_ETA_RANGE[0] <= eta <= METERED_ETA_RANGE[1]:
+            result["eta"], result["eta_source"] = round(eta, 3), "metered"
+        else:
+            result["eta_metered"] = round(eta, 3)  # kept to show, not used
+    if water_kwh >= MIN_METERED_HOT_WATER_KWH:
+        cop = water_heat / water_kwh
+        if HOT_WATER_COP_RANGE[0] <= cop <= HOT_WATER_COP_RANGE[1]:
+            result["hot_water_cop"], result["hot_water_cop_source"] = round(cop, 2), "metered"
+        else:
+            result["hot_water_cop_metered"] = round(cop, 2)
+    return result
 
 
 # --- Working with the readings ------------------------------------------------------------------
@@ -760,7 +896,8 @@ def summarise(name: str, members: list[dict], minimum: float = MIN_HEATING_KWH) 
     return {
         "name": name,
         "days": len(members),
-        "measured_days": sum(1 for m in members if m["source"] == "modes"),
+        "measured_days": sum(1 for m in members if m["source"] in ("modes", "metered")),
+        "metered_days": sum(1 for m in members if m["source"] == "metered"),
         "kwh": round(electricity, 1),
         "hot_water_kwh": round(water, 1),
         "heating_kwh": round(heating_kwh, 1),
@@ -795,6 +932,9 @@ CALIBRATION = (
     "hot_water_cop",
     "hot_water_cop_source",
     "hot_water_cop_measured",
+    "metered_days",
+    "eta_metered",
+    "hot_water_cop_metered",
 )
 DAILY_KEPT = 400  # days of daily figures returned, for the cost tiles
 
@@ -810,8 +950,12 @@ def estimate(
     litres: float | None,
     calibration: dict | None = None,
     design: dict | None = None,
+    metered: dict[date, dict] | None = None,
 ) -> dict:
     """Estimated SCOP by month and by year.
+
+    Days a heat meter covers (`metered`, from metered_heat) and the modes split use the heat
+    it measured, and set eta and the hot water COP for the rest (from_meter).
 
     Days with the heat pump's modes are split exactly and use their own flow temperatures;
     earlier days are split from the tank or the usual warm-day use, and take their flow
@@ -824,6 +968,8 @@ def estimate(
         weather_curve = curve_from(calibration["curve"])
     else:
         tuned = calibrate(runs if litres else [], design)
+        if metered:
+            tuned = from_meter(tuned, metered, measured)
         weather_curve = curve([p for row in measured.values() for p in row["pairs"]])
     eta, water_cop = tuned["eta"], tuned["hot_water_cop"]
     by_day_runs: dict[date, list[dict]] = {}
@@ -831,9 +977,24 @@ def estimate(
         if run["kwh"] >= MIN_RUN_KWH:
             by_day_runs.setdefault(run["day"], []).append(run)
 
+    metered = metered or {}
     days = []
     for day in sorted(set(used) | set(measured)):
         outside = temperature.get(day)
+        if day in measured and day in metered:
+            row, meter = measured[day], metered[day]
+            days.append(
+                {
+                    "day": day,
+                    "source": "metered",
+                    "hot_water_kwh": row["hot_water_kwh"],
+                    "heating_kwh": row["heating_kwh"],
+                    "other_kwh": row["other_kwh"],
+                    "hot_water_heat_kwh": meter["hot_water_heat_kwh"],
+                    "heating_heat_kwh": meter["heating_heat_kwh"],
+                }
+            )
+            continue
         if day in measured:
             row = measured[day]
             water, heating_kwh, other = row["hot_water_kwh"], row["heating_kwh"], row["other_kwh"]
@@ -894,13 +1055,17 @@ def estimate(
     months = grouped(lambda d: f"{d:%Y-%m}")
     years = grouped(lambda d: f"{d:%Y}")
     year_ago = [d for d in days if (today - d["day"]).days < 365]
-    modes_from = min((d["day"] for d in days if d["source"] == "modes"), default=None)
+    modes_from = min(
+        (d["day"] for d in days if d["source"] in ("modes", "metered")), default=None
+    )
+    metered_from = min((d["day"] for d in days if d["source"] == "metered"), default=None)
     return {
         "has_data": bool(days),
         **{k: v for k, v in tuned.items()},
         "litres": litres,
         "curve": {k: v for k, v in weather_curve.items() if k != "flow"},
         "modes_from": modes_from,
+        "metered_from": metered_from,
         "months": months,
         "years": years,
         "this_month": next((m for m in months if m["name"] == f"{today:%Y-%m}"), None),

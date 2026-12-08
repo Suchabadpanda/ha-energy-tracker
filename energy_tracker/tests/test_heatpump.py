@@ -646,3 +646,82 @@ def test_a_reheat_is_capped_at_the_heat_pumps_output_and_uses_the_sensor_height(
     assert tight["capped"]
     assert tight["heat_kwh"] == pytest.approx(minutes / 60, abs=0.02)
     assert tight["rise_c"] == plain["rise_c"]  # the sensor's own rise is kept as it was
+
+
+# --- A heat meter -------------------------------------------------------------------------------
+
+
+def _meter(start, hours, per_hour, every=5, skip=None):
+    """Lifetime readings every `every` minutes rising `per_hour` kWh an hour."""
+    found = []
+    for i in range(int(hours * 60 / every) + 1):
+        when = start + timedelta(minutes=every * i)
+        if skip and skip[0] <= when < skip[1]:
+            continue
+        found.append((when, 100 + per_hour * every * i / 60))
+    return found
+
+
+def test_a_heat_meter_gives_each_whole_day_it_covers():
+    start = DAY - timedelta(hours=3)  # part-way through the day before: that day is left out
+    heating, water = _meter(start, 3 + 48 + 1, 1.0), _meter(start, 3 + 48 + 1, 0.25)
+    found = heatpump.metered_heat(heating, water, start, DAY + timedelta(days=2), LONDON)
+    assert sorted(found) == [DAY.date(), DAY.date() + timedelta(days=1)]
+    assert found[DAY.date()]["heating_heat_kwh"] == pytest.approx(24)
+    assert found[DAY.date()]["hot_water_heat_kwh"] == pytest.approx(6)
+    part = heatpump.metered_between(heating, water, DAY, DAY + timedelta(hours=6))
+    assert part["heating_heat_kwh"] == pytest.approx(6)
+
+
+def test_a_day_with_a_hole_or_a_reset_in_the_meter_is_left_out():
+    hole = (DAY + timedelta(hours=10), DAY + timedelta(hours=11))
+    heating, water = _meter(DAY, 48, 1.0, skip=hole), _meter(DAY, 48, 0.25)
+    found = heatpump.metered_heat(heating, water, DAY, DAY + timedelta(days=2), LONDON)
+    assert sorted(found) == [DAY.date() + timedelta(days=1)]
+    reset = [(t, v - 50 if t >= DAY + timedelta(hours=30) else v) for t, v in _meter(DAY, 48, 1.0)]
+    found = heatpump.metered_heat(reset, water, DAY, DAY + timedelta(days=2), LONDON)
+    assert sorted(found) == [DAY.date()]
+
+
+def test_defrosts_taking_heat_back_count_against_the_day():
+    heating = [(t, v - (0.3 if t >= DAY + timedelta(hours=23) else 0)) for t, v in _meter(DAY, 25, 1.0)]
+    found = heatpump.metered_heat(heating, _meter(DAY, 25, 0.0), DAY, DAY + timedelta(days=1), LONDON)
+    assert found[DAY.date()]["heating_heat_kwh"] == pytest.approx(23.7)
+
+
+def test_metered_days_use_their_heat_and_calibrate_the_days_before():
+    days = [DAY.date() + timedelta(days=i) for i in range(3)]
+    measured = {
+        d: {"hot_water_kwh": 2.0, "heating_kwh": 6.0, "other_kwh": 0.3, "ideal": 72.0,
+            "ideal_kwh": 6.0, "pairs": []}
+        for d in days
+    }
+    metered = {d: {"heating_heat_kwh": 24.0, "hot_water_heat_kwh": 6.0} for d in days}
+    earlier = {DAY.date() - timedelta(days=i): 10.0 for i in range(1, 20)}
+    temperature = {d: 6.0 for d in [*earlier, *days]}
+    found = heatpump.estimate(
+        earlier, temperature, measured, [], {}, 2.0, days[-1], None, metered=metered
+    )
+    # eta = 72 kWh of heat over 18 kWh at an ideal 12; hot water COP = 18 / 6
+    assert (found["eta"], found["eta_source"]) == (pytest.approx(0.333, abs=1e-3), "metered")
+    assert (found["hot_water_cop"], found["hot_water_cop_source"]) == (3.0, "metered")
+    assert found["metered_from"] == days[0] and found["metered_days"] == 3
+    metered_day = next(d for d in found["daily"] if d["day"] == days[0])
+    assert metered_day["source"] == "metered" and metered_day["heating_heat_kwh"] == 24.0
+    assert found["yesterday"]["scop"] == pytest.approx(30 / 8.3, abs=0.01)
+    # The modelled days before use the metered eta: one SCOP over both
+    september, october = found["months"]
+    assert (september["days"], september["metered_days"]) == (8, 0)
+    assert (october["days"], october["metered_days"]) == (14, 3)
+
+
+def test_too_little_metered_keeps_the_usual_calibration():
+    day = DAY.date()
+    measured = {day: {"hot_water_kwh": 1.0, "heating_kwh": 4.0, "other_kwh": 0.0, "ideal": 48.0,
+                      "ideal_kwh": 4.0, "pairs": []}}
+    found = heatpump.estimate(
+        {}, {day: 6.0}, measured, [], {}, None, day, None,
+        metered={day: {"heating_heat_kwh": 16.0, "hot_water_heat_kwh": 3.0}},
+    )
+    assert found["eta_source"] == "assumed" and found["hot_water_cop_source"] == "assumed"
+    assert found["daily"][0]["source"] == "metered"

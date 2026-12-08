@@ -43,12 +43,23 @@ def metrics_file() -> Path:
 
 
 HEAT_PUMP_METRIC = "heat_pump_energy_total"
+# A heat meter's lifetime kWh of heat, split by what the heat pump was doing. Not "_total":
+# they are net meters (a defrost takes heat back), so they are not imported or treated as
+# electricity counters.
+HEAT_METER_HEATING = "heat_meter_heating"
+HEAT_METER_HOT_WATER = "heat_meter_hot_water"
 
 
-def load_metrics(path: Path | None = None, heat_pump_entity: str = "") -> list[Metric]:
+def load_metrics(
+    path: Path | None = None,
+    heat_pump_entity: str = "",
+    heat_meter_heating_entity: str = "",
+    heat_meter_hot_water_entity: str = "",
+) -> list[Metric]:
     """Read and validate the metric definitions.
 
-    `heat_pump_entity`, if given, adds the heat pump's own lifetime energy meter.
+    `heat_pump_entity`, if given, adds the heat pump's own lifetime energy meter; the
+    `heat_meter_*` entities add a heat meter's heat for heating and for hot water.
     """
     path = path or metrics_file()
     with path.open("rb") as fh:
@@ -70,6 +81,12 @@ def load_metrics(path: Path | None = None, heat_pump_entity: str = "") -> list[M
         metrics.append(
             Metric(HEAT_PUMP_METRIC, heat_pump_entity, "energy", "Heat pump meter (lifetime)")
         )
+    for name, entity, label in (
+        (HEAT_METER_HEATING, heat_meter_heating_entity, "Heat meter: heating"),
+        (HEAT_METER_HOT_WATER, heat_meter_hot_water_entity, "Heat meter: hot water"),
+    ):
+        if entity and name not in names:
+            metrics.append(Metric(name, entity, "energy", label))
     return metrics
 
 
@@ -111,6 +128,11 @@ class Settings:
     hot_water_mode_entity: str = ""
     heating_mode_entity: str = ""
     flow_temperature_entity: str = ""
+    # A heat meter: lifetime kWh of heat given out while space heating, and while heating
+    # the hot water (net of defrosts). Days it covers use the heat measured rather than the
+    # model, and they calibrate the model for the days before it.
+    heat_meter_heating_entity: str = ""
+    heat_meter_hot_water_entity: str = ""
     # What the Sigenergy "smart load 1" port feeds, as shown on the dashboard.
     smart_load_label: str = "Heat pump"
     # True if the EV charger is wired through the smart load port, so its use is taken off
@@ -192,6 +214,10 @@ def load_settings() -> Settings:
             hot_water_mode_entity=str(options.get("hot_water_mode_entity") or "").strip(),
             heating_mode_entity=str(options.get("heating_mode_entity") or "").strip(),
             flow_temperature_entity=str(options.get("flow_temperature_entity") or "").strip(),
+            heat_meter_heating_entity=str(options.get("heat_meter_heating_entity") or "").strip(),
+            heat_meter_hot_water_entity=str(
+                options.get("heat_meter_hot_water_entity") or ""
+            ).strip(),
             ev_on_smart_load=_flag(options.get("ev_on_smart_load"), True),
             edit_access=_choice(
                 options.get("edit_access"), ("everyone", "admins", "owner"), "admins"
@@ -228,6 +254,8 @@ def load_settings() -> Settings:
         hot_water_mode_entity=(env.get("HOT_WATER_MODE_ENTITY") or "").strip(),
         heating_mode_entity=(env.get("HEATING_MODE_ENTITY") or "").strip(),
         flow_temperature_entity=(env.get("FLOW_TEMPERATURE_ENTITY") or "").strip(),
+        heat_meter_heating_entity=(env.get("HEAT_METER_HEATING_ENTITY") or "").strip(),
+        heat_meter_hot_water_entity=(env.get("HEAT_METER_HOT_WATER_ENTITY") or "").strip(),
         ev_on_smart_load=_flag(env.get("EV_ON_SMART_LOAD"), True),
         import_rate_entity=(env.get("IMPORT_RATE_ENTITY") or "").strip(),
         smart_slot_schedule_entity=(env.get("SMART_SLOT_SCHEDULE_ENTITY") or "").strip(),

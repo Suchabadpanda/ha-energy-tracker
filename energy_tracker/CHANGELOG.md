@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.56.0
+
+- **Heat meter.** New options `heat_meter_heating_entity` and `heat_meter_hot_water_entity`
+  take a heat meter's lifetime kWh of heat for space heating and for hot water (for
+  example Home Assistant integrals of the heat output worked out from the heat pump's own
+  flow rate and water temperatures). Whole days the meter covers use the heat it measured,
+  not the model; today so far does too.
+- **The meter calibrates the days before it.** With 10 kWh of heating electricity on
+  metered days, eta (the share of the ideal efficiency) comes from the meter, and with
+  3 kWh of hot water electricity, the hot water COP does. The earlier, modelled months are
+  then worked out from how the heat pump really performs, and a month's or a year's SCOP
+  joins the measured and modelled days. Shown as "metered" on the Devices page.
+- Days with a hole in the meter's readings, or a meter reset, are left out; small falls
+  (defrosts taking heat back) count against the day.
+
 ## 0.55.0
 
 - **Import can be priced from a Home Assistant price sensor.** For tariffs that add cheap

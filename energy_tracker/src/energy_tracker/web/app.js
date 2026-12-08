@@ -537,13 +537,14 @@ function renderByDevice(boxId, split) {
     const today = boxId === "cost-devices";
     const fixed = v => v == null ? "–" : v.toFixed(2);
     const tile = Object.assign(document.createElement("div"), { className: "tile tinted",
-      title: "An estimate (there is no heat meter): the heat the heat pump gave out divided by the electricity it used. " +
-             "See Estimated SCOP on the Devices page for how it is worked out." });
+      title: (eff.metered_from ? "The heat the heat pump gave out (measured by the heat meter where it covers the days, modelled before) "
+                               : "An estimate (there is no heat meter): the heat the heat pump gave out ") +
+             "divided by the electricity it used. See Estimated SCOP on the Devices page for how it is worked out." });
     tile.style.setProperty("--c", colours.heat_pump);
     const parts = [eff.heating_scop != null ? "Heating " + fixed(eff.heating_scop) : "",
                    eff.hot_water_cop != null ? "hot water " + fixed(eff.hot_water_cop) : ""].filter(Boolean).join(", ");
     const lines = [parts || (today ? "Too little use yet today" : "Too little use yet"),
-                   eff.scop != null ? "Estimate: " + eff.heat_kwh.toLocaleString() + " kWh of heat from " + eff.kwh.toFixed(1) + " kWh" : ""];
+                   eff.scop != null ? (eff.metered_days && eff.metered_days >= eff.days ? "Measured: " : "Estimate: ") + eff.heat_kwh.toLocaleString() + " kWh of heat from " + eff.kwh.toFixed(1) + " kWh" : ""];
     if (!today && eff.measured_days < eff.days) lines.push(eff.measured_days + " of " + eff.days + " days measured; the rest estimated");
     tile.append(
       Object.assign(document.createElement("div"), { className: "label", textContent: names.heat_pump + (today ? " COP today" : " SCOP") }),
@@ -3351,18 +3352,20 @@ function renderEfficiency(eff, tile, design, hg) {
     tile(year ? "SCOP, " + year.name + " so far" : "SCOP this year", fixed(year?.scop, 2),
          year ? year.heat_kwh.toLocaleString() + " kWh of heat from " + year.kwh.toFixed(0) + " kWh" : ""),
     tile("Hot water COP", fixed(eff.hot_water_cop, 2),
-         eff.hot_water_cop_source === "measured" ? "Measured from " + eff.reheats + " reheats"
+         eff.hot_water_cop_source === "metered" ? "Measured by the heat meter"
+         : eff.hot_water_cop_source === "measured" ? "Measured from " + eff.reheats + " reheats"
          : eff.hot_water_cop_source === "out of range" ? "Typical figure: the measured " + eff.hot_water_cop_measured + " looks wrong (check the cylinder size)"
          : "Typical figure, until reheats are measured"),
     predictedScopTile(hg, tile),
     tile("Measured days", String(year?.measured_days ?? 0),
-         eff.modes_from ? "Split by the heat pump's modes since " + new Date(eff.modes_from + "T00:00").toLocaleDateString([], { day: "numeric", month: "short" }) : ""));
+         [eff.modes_from ? "Split by the heat pump's modes since " + new Date(eff.modes_from + "T00:00").toLocaleDateString([], { day: "numeric", month: "short" }) : "",
+          eff.metered_from ? "heat metered since " + new Date(eff.metered_from + "T00:00").toLocaleDateString([], { day: "numeric", month: "short" }) : ""].filter(Boolean).join("; ")));
   const cell = (text, cls) => Object.assign(document.createElement("td"), { textContent: text, className: cls ?? "" });
   const kwh = v => v.toFixed(v < 100 ? 1 : 0) + " kWh";
   const line = (name, r, cls) => {
     const tr = document.createElement("tr");
     if (cls) tr.className = cls;
-    tr.append(cell(name), cell(r.measured_days ? r.days + " (" + r.measured_days + " measured)" : String(r.days), "num"),
+    tr.append(cell(name), cell(r.measured_days ? r.days + " (" + r.measured_days + " measured" + (r.metered_days ? ", " + r.metered_days + " metered" : "") + ")" : String(r.days), "num"),
               cell(kwh(r.kwh), "num"), cell(kwh(r.hot_water_kwh), "num"), cell(kwh(r.heating_kwh), "num"),
               cell(r.other_kwh ? kwh(r.other_kwh) : "", "num"), cell(fixed(r.hot_water_cop, 2), "num"),
               cell(fixed(r.heating_scop, 2), "num"), cell(fixed(r.scop, 2), "num"));
@@ -3372,7 +3375,9 @@ function renderEfficiency(eff, tile, design, hg) {
     ...[...eff.years].reverse().map(y => line(y.name, y, "year-row")),
     ...[...eff.months].reverse().map(m => line(monthName(m.name), m)));
   const notes = [
-    "An estimate: there is no heat meter. On measured days the heat pump's own modes split its electricity "
+    ...(eff.metered_from ? ["Heat metered since " + new Date(eff.metered_from + "T00:00").toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" })
+      + ": on those days the heat is the heat meter's, not modelled, and they set the efficiency used for the days before (so the year's SCOP joins the two)."] : []),
+    (eff.metered_from ? "Before that, an estimate." : "An estimate: there is no heat meter.") + " On measured days the heat pump's own modes split its electricity "
       + "exactly into hot water, heating and standby; earlier days are split from the total.",
     eff.litres
       ? (design && design.sensor_height_pct
@@ -3381,7 +3386,8 @@ function renderEfficiency(eff, tile, design, hg) {
         + (design && design.max_output_kw ? ", and no more than " + design.max_output_kw + " kW for as long as a reheat runs." : ".")
       : "Enter the cylinder's size below to measure the hot water heat; until then typical figures are used.",
     "Heating heat is modelled from the flow and outdoor temperatures, at " + Math.round(eff.eta * 100) + "% of the ideal efficiency"
-      + (eff.eta_source === "design" ? " (from the design SCOP at its flow temperature, over the SCOP standard's average climate)."
+      + (eff.eta_source === "metered" ? " (measured by the heat meter on " + eff.metered_days + " days)."
+         : eff.eta_source === "design" ? " (from the design SCOP at its flow temperature, over the SCOP standard's average climate)."
          : eff.eta_source === "set" ? " (the share entered below)."
          : eff.eta_source === "out of range" ? " (a typical figure: the design or entered figure gives " + Math.round(eff.eta_measured * 100) + "%, which is not believable)."
          : " (a typical figure: enter the design SCOP and its flow temperature below to use your own)."),
