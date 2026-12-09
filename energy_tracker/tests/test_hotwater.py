@@ -133,3 +133,81 @@ def test_the_frozen_reheat_counts_as_hot_water():
         reheat + 0.02 * 1.25, abs=0.005
     )  # plus standby 00:00–03:00 outside the reheat
     assert day["heating_kwh"] == pytest.approx(0.02 * 2, abs=0.005)  # 03:00–05:00
+
+
+# --- Whose kWh: the smart load circuit or the heat pump's own meter
+
+
+def counter_readings(kw_at, start, end, every=timedelta(minutes=1)):
+    """Lifetime kWh readings from `start` to `end`, drawing kw_at(local time) kW."""
+    readings, total, t = [], 0.0, start
+    while t <= end:
+        readings.append((t, total))
+        total += kw_at(t.astimezone(LONDON)) * every.total_seconds() / 3600
+        t += every
+    return readings
+
+
+def reheat_day_kw(local):
+    """The heat pump: 0.5 kW all day, 4 kW for a 02:00–03:00 reheat."""
+    return 4.0 if local.hour == 2 else 0.5
+
+
+def test_the_heat_pump_meter_decides_how_much_and_the_circuit_when():
+    """9 Dec 2026: the circuit also carried the EV charger's standby (0.05 kW, not on the
+    charger's energy counter), and the heat pump's own meter only reported every 3 hours.
+    Each day gets the meter's kWh, shaped by the circuit's readings."""
+    start, end = DAY - timedelta(hours=1), DAY + timedelta(days=1, hours=3)
+    samples = {
+        "circuit": counter_readings(lambda t: reheat_day_kw(t) + 0.05, start, end),
+        "meter": counter_readings(reheat_day_kw, start, end)[::180],  # every 3 hours
+    }
+    used = hotwater.electricity(samples, "circuit", "ev", "meter", True, None, LONDON)
+    whole_day = 0.5 * 23 + 4.0
+    assert used(DAY, DAY + timedelta(days=1)) == pytest.approx(whole_day, abs=0.01)
+    # The reheat hour, though the meter's readings came in at 02:00 and 05:00: its share of
+    # the circuit's day, applied to the meter's day (the standby is shared out with it)
+    circuit_share = 4.05 / (whole_day + 0.05 * 24)
+    reheat = used(DAY + timedelta(hours=2), DAY + timedelta(hours=3))
+    assert reheat == pytest.approx(whole_day * circuit_share, abs=0.01)
+
+
+def test_today_is_scaled_by_the_meter_up_to_its_latest_reading():
+    now = DAY + timedelta(hours=12, minutes=30)
+    samples = {
+        "circuit": counter_readings(lambda t: 1.1, DAY - timedelta(hours=1), now),
+        "meter": counter_readings(
+            lambda t: 1.0, DAY - timedelta(hours=1), DAY + timedelta(hours=12)
+        ),
+    }
+    used = hotwater.electricity(samples, "circuit", "ev", "meter", True, None, LONDON)
+    # 12 h on the meter, and the half hour since at the day's rate (1.0 per 1.1 on the circuit)
+    assert used(DAY, now) == pytest.approx(12.5, abs=0.01)
+
+
+def test_days_the_meter_does_not_cover_use_the_circuit_and_the_other_way_round():
+    start, end = DAY - timedelta(hours=1), DAY + timedelta(days=2)
+    meter_from = DAY + timedelta(hours=9)  # the meter's first reading, mid-morning
+    samples = {
+        "circuit": counter_readings(lambda t: 1.1, start, DAY + timedelta(days=1, hours=1)),
+        "ev": [(start, 0.0), (DAY + timedelta(hours=1), 0.0), (DAY + timedelta(hours=2), 1.0)],
+        "meter": counter_readings(lambda t: 1.0, meter_from, end),
+    }
+    used = hotwater.electricity(samples, "circuit", "ev", "meter", True, None, LONDON)
+    # The first day: the circuit less the car (1 kWh 01:00–02:00)
+    assert used(DAY, DAY + timedelta(days=1)) == pytest.approx(1.1 * 24 - 1.0, abs=0.01)
+    # The circuit stopped being read early on the second day: the meter
+    second = DAY + timedelta(days=1)
+    assert used(second + timedelta(hours=6), second + timedelta(hours=7)) == pytest.approx(
+        1.0, abs=0.01
+    )
+
+
+def test_without_a_meter_the_circuit_less_the_car_as_before():
+    samples = {
+        "circuit": counter_readings(lambda t: 1.0, DAY, DAY + timedelta(hours=2)),
+        "ev": [(DAY, 0.0), (DAY + timedelta(hours=2), 0.5)],
+    }
+    used = hotwater.electricity(samples, "circuit", "ev", "meter", True, None, LONDON)
+    assert used(DAY, DAY + timedelta(hours=2)) == pytest.approx(1.5, abs=0.01)
+    assert hotwater.electricity({}, "circuit", "ev", "meter", True) is None

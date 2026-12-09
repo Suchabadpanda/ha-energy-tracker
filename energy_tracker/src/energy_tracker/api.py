@@ -151,7 +151,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.55.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.57.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -542,7 +542,7 @@ def split_by_modes(
     measured = hotwater.by_mode(
         fine, start, end, zone, *splitting, HALF_HOURLY_GAP, modes, outdoor, recent
     )
-    used_by = hotwater.electricity(fine, *splitting, HALF_HOURLY_GAP)
+    used_by = hotwater.electricity(fine, *splitting, HALF_HOURLY_GAP, zone)
     runs: list = []
     if litres and used_by:
         runs = heatpump.reheats(

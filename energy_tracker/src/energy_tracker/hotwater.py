@@ -21,6 +21,8 @@ TANK = "hot_water_tank_temperature"
 RISE_C = 1.0  # a half hour in which the tank rose this much is a reheat
 MAX_GAP = timedelta(hours=2)  # readings further apart than this tell nothing
 MIN_COVER = 0.8  # share of a day the tank readings must cover for it to count as measured
+MIN_SHAPE_KWH = 0.05  # a day with less on the circuit than this says nothing about when
+SETTLE = 3600  # seconds: a counter first read this far into a day still covers it
 
 # Catching up after the readings froze. SmartThings sometimes stops sending anything for
 # hours while Home Assistant keeps showing the last values: on the night of 22–23 Oct 2026
@@ -190,10 +192,20 @@ def electricity(
     meter_name: str,
     ev_on_smart_load: bool,
     gap: timedelta | None = None,
+    timezone: ZoneInfo | None = None,
 ):
-    """The heat pump's kWh between two moments: from the smart load circuit (less the EV
-    charger, if it shares the circuit) where that was read, else the heat pump's own meter.
-    None if there is neither."""
+    """The heat pump's kWh between two moments. None if there is neither a smart load
+    circuit nor a heat pump meter.
+
+    With both, the heat pump's own meter decides how much and the circuit decides when. The
+    circuit (less the EV charger, if it shares the circuit) is read every few seconds, but it
+    overstates the heat pump: it also carries whatever else is on that port, such as an EV
+    charger's own standby, which the charger's energy counter leaves out. The meter may only
+    report now and then. So each day's circuit figures are scaled to what the meter counted
+    that day (local days, in `timezone`), and a day gets exactly the meter's kWh. Today is
+    scaled by the meter up to its latest reading. Days the meter does not cover from their
+    start use the circuit; days the circuit does not, or with almost nothing on it, the meter.
+    """
 
     def counter(name: str) -> Counter:
         return Counter(samples.get(name, []), *([gap] if gap else []))
@@ -201,15 +213,55 @@ def electricity(
     circuit, ev, meter = counter(circuit_name), counter(ev_name), counter(meter_name)
     if not circuit and not meter:
         return None
-    first = circuit.first_time if circuit else None
+
+    def on_circuit(a: float, b: float) -> float:
+        kwh = circuit.kwh(a, b) or 0.0
+        if ev_on_smart_load and ev:
+            kwh -= ev.kwh(a, b) or 0.0
+        return max(0.0, kwh)
+
+    if not meter:
+        return lambda start, end: on_circuit(start.timestamp(), end.timestamp())
+    if not circuit:
+        return lambda start, end: max(0.0, meter.between(start, end) or 0.0)
+
+    zone = timezone or UTC
+    circuit_from, circuit_to = circuit.stamps[0], circuit.stamps[-1]
+    meter_from, meter_to = meter.stamps[0], meter.stamps[-1]
+    ratios: dict[float, float | None] = {}  # by the day's start: meter kWh per circuit kWh
+
+    def day_of(stamp: float) -> tuple[float, float]:
+        midnight = datetime.fromtimestamp(stamp, zone).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        return midnight.timestamp(), (midnight + timedelta(days=1)).timestamp()
+
+    def ratio(day: float, day_end: float) -> float | None:
+        """The day's meter kWh per circuit kWh, or None to use the meter on its own."""
+        if day not in ratios:
+            a, b = max(day, meter_from), min(day_end, meter_to)
+            if meter_from > day + SETTLE or meter_to <= day:
+                ratios[day] = 1.0  # the meter missed (the start of) the day: the circuit
+            elif circuit_from > day + SETTLE or circuit_to < b - SETTLE:
+                ratios[day] = None  # the circuit missed part of it: the meter
+            else:
+                shape = on_circuit(a, b)
+                ratios[day] = (meter.kwh(a, b) or 0.0) / shape if shape > MIN_SHAPE_KWH else None
+        return ratios[day]
 
     def used(start: datetime, end: datetime) -> float:
-        if circuit and (not meter or (first and start >= first)):
-            kwh = circuit.between(start, end) or 0.0
-            if ev_on_smart_load and ev:
-                kwh -= ev.between(start, end) or 0.0
-            return max(0.0, kwh)
-        return max(0.0, meter.between(start, end) or 0.0)
+        a, b = start.timestamp(), end.timestamp()
+        total = 0.0
+        while a < b:
+            day, day_end = day_of(a)
+            piece_end = min(b, day_end)
+            scale = ratio(day, day_end)
+            if scale is None:
+                total += meter.kwh(a, piece_end) or 0.0
+            else:
+                total += on_circuit(a, piece_end) * scale
+            a = piece_end
+        return total
 
     return used
 
@@ -277,7 +329,9 @@ def by_mode(
 
     if not modes or not modes.get(heatpump.HOT_WATER_MODE):
         return {}
-    used = electricity(samples, circuit_name, ev_name, meter_name, ev_on_smart_load, gap)
+    used = electricity(
+        samples, circuit_name, ev_name, meter_name, ev_on_smart_load, gap, timezone
+    )
     if used is None:
         return {}
     return heatpump.split(
