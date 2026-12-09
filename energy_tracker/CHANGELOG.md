@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.57.0
+
+- **COP electricity from the heat pump's own meter.** With `heat_pump_energy_entity` set,
+  the efficiency figures (today, yesterday, months, the hot water and heating split, the
+  reheats, and the meter's calibration) now take each day's kWh from the heat pump's
+  meter, as the device costs already did. The smart load circuit is read every few
+  seconds, so it still says *when* in the day the energy went (heating or hot water), but
+  its figures are scaled to the meter's day. The circuit alone overstated the heat pump: it
+  also carries whatever else shares the port, such as an EV charger's own standby, which
+  the charger's energy counter leaves out (9 Dec 2026: 6.7 kWh on the circuit against
+  5.9 kWh on the heat pump's meter). Today is scaled by the meter up to its latest reading.
+  Days the meter does not cover from their start keep the circuit; days the circuit
+  missed use the meter alone. Kept day figures are worked out again.
+- The app's and the lock file's version numbers had been left at 0.55.0.
+
 ## 0.56.0
 
 - **Heat meter.** New options `heat_meter_heating_entity` and `heat_meter_hot_water_entity`
