@@ -10,7 +10,7 @@ import json
 import sqlite3
 from collections.abc import Iterable
 from contextlib import closing
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 
 Row = tuple[datetime, str, float]
@@ -153,8 +153,9 @@ def _sort_income(conn: sqlite3.Connection) -> None:
 
 
 class Database:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, zone: tzinfo = UTC) -> None:
         self.path = Path(path)
+        self.zone = zone  # the local time zone: days that are over end at its midnight
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as conn:
             # WAL lets the dashboard read while the collector writes.
@@ -208,7 +209,7 @@ class Database:
                 # the days kept from then on are worked out again. Live readings, a
                 # moment old, leave them be.
                 oldest = min(earliest.values())
-                if oldest < datetime.now(UTC).timestamp() - LATE_SECONDS:
+                if oldest < datetime.now(UTC).timestamp() - LATE_SECONDS and self._over(oldest):
                     _forget_days(conn, _when(oldest).date() - timedelta(days=1))
             return added
 
@@ -234,6 +235,13 @@ class Database:
                     for day, row in days.items()
                 ],
             )
+
+    def _over(self, seconds: float) -> bool:
+        """True when `seconds` falls in a local day that is over (before today's midnight).
+        Figures kept for whole days only change for data in those days."""
+        today = datetime.now(UTC).astimezone(self.zone).date()
+        midnight = datetime.combine(today, datetime.min.time(), self.zone)
+        return seconds < midnight.timestamp()
 
     def forget_days(self, since: date | None = None) -> None:
         """Forget the kept days from `since` on (all of them without it)."""
@@ -486,7 +494,9 @@ class Database:
             conn.executemany("INSERT OR REPLACE INTO slot_prices VALUES (?, ?, ?)", data)
             # Prices for half hours already past change what those days cost.
             past = [time for _, time, _ in data if time < datetime.now(UTC).timestamp()]
-            if past:
+            # Only for days that are over: a price followed from Home Assistant is stored
+            # as each half hour passes, and today's change no day that is kept.
+            if past and self._over(min(past)):
                 _forget_days(conn, _when(min(past)).date() - timedelta(days=1))
         return len(data)
 

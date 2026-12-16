@@ -86,7 +86,7 @@ def settings() -> Settings:
 
 @lru_cache
 def database() -> Database:
-    return Database(settings().database_path)
+    return Database(settings().database_path, settings().timezone)
 
 
 @lru_cache
@@ -151,7 +151,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.57.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.58.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -1034,7 +1034,9 @@ def keep_figures_ready(stop: threading.Event) -> None:
     # date in the background.
     opening = (
         ("", battery_size, (), True),
-        ("now", heat_pump_and_weather, (), False),  # the heat pump's split and COP
+        # The heat pump's split and COP: always kept ready, as the Panda Dashboard asks
+        # for it (through ingress, with a time limit) even when this page is never opened
+        ("", heat_pump_and_weather, (), False),
         ("now", this_month_by_device, (), False),
         ("history", device_days, (), False),  # History's cost by device
         ("history", years, (), True),

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.58.0
+
+- **The heat pump's figures no longer go cold every half hour.** With a Home Assistant
+  price sensor followed (`import_rate_entity`), each half hour's price is stored as it
+  passes, and storing a past price made every figure kept until midnight be worked out
+  again, the heat pump's COP and split among them. The next request (such as the Panda
+  Dashboard's COP card, which gives up after 20 seconds) then had to wait for the whole
+  history to be worked out. Now only prices and readings for days that are over do that;
+  today's change no kept day.
+- The heat pump's COP and split are kept ready in the background whether or not the Now
+  page has been opened, as the Panda Dashboard asks for them.
+
 ## 0.57.0
 
 - **COP electricity from the heat pump's own meter.** With `heat_pump_energy_entity` set,

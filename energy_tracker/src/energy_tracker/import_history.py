@@ -371,7 +371,7 @@ def main() -> None:
     settings = load_settings()
     report = run(
         settings,
-        Database(settings.database_path),
+        Database(settings.database_path, settings.timezone),
         args.sigen,
         args.offpeak_share,
         time.fromisoformat(args.cheap_until),

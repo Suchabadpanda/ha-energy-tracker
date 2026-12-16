@@ -73,3 +73,30 @@ def test_size_counts_a_wal_file_that_vanishes_as_nothing(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "stat", stat)
     assert db.size_bytes() == (tmp_path / "e.db").stat().st_size > 0
+
+
+def test_late_data_for_today_keeps_the_days_that_are_over(tmp_path):
+    """A price or reading for earlier today changes no day that is over, so figures kept
+    until midnight (the heat pump's COP and split) must not be worked out again for it.
+    A price sensor followed every 15 minutes stores each half hour as it passes: forgetting
+    for those made the dashboard wait for the whole history every half hour."""
+    from zoneinfo import ZoneInfo
+
+    from energy_tracker import db as dbm
+
+    zone = ZoneInfo("Europe/London")
+    db = Database(tmp_path / "e.db", zone)
+    now = datetime.now(UTC)
+    midnight = datetime.combine(now.astimezone(zone).date(), datetime.min.time(), zone)
+    before = dbm.forgotten
+    # Today, after midnight: the days that are over stand
+    if now - midnight > timedelta(minutes=30):
+        slot = int(midnight.timestamp()) + 60
+        db.save_slot_prices("ha:sensor.rate", [(slot, 6.5)])
+        db.insert_readings([(midnight + timedelta(minutes=1), "late", 1.0)])
+        assert dbm.forgotten == before
+    # Yesterday: those days are worked out again, as before
+    db.save_slot_prices("ha:sensor.rate", [(int(midnight.timestamp()) - 3600, 6.5)])
+    assert dbm.forgotten == before + 1
+    db.insert_readings([(midnight - timedelta(hours=2), "late", 1.0)])
+    assert dbm.forgotten == before + 2
