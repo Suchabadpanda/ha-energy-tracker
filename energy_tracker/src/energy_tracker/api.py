@@ -151,7 +151,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.58.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.59.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -638,6 +638,73 @@ def _heat_pump_efficiency(start: datetime, end: datetime) -> dict | None:
     summary["hot_water_cop_source"] = found.get("hot_water_cop_source")
     summary["metered_from"] = found.get("metered_from")
     return summary
+
+
+def split_by_modes_kept(
+    modes_from: datetime, end: datetime, litres: float | None, design: dict | None, now: datetime
+) -> tuple[dict, list]:
+    """split_by_modes from `modes_from` to `end` (a midnight), with the days that are over
+    kept in the database: worked out from two-minute readings, the whole history took
+    seconds (tens of seconds on a small Home Assistant box), and only the days since the
+    last kept one change. A day before is worked out again with them, so a reheat running
+    over midnight is seen whole."""
+    zone = local_timezone()
+    version = hashlib.sha256(
+        json.dumps(
+            [
+                figures_version(),
+                litres,
+                design,
+                settings().hot_water_mode_entity,
+                settings().heating_mode_entity,
+                settings().flow_temperature_entity,
+                settings().hot_water_tank_entity,
+            ],
+            sort_keys=True,
+            default=str,
+        ).encode()
+    ).hexdigest()[:16]
+    first_day = modes_from.astimezone(zone).date()
+    held, needed = kept_days("mode_split", version, first_day, now)
+    measured = {day: row["split"] for day, row in held.items() if row["split"] is not None}
+    runs = [
+        {
+            **run,
+            "day": date.fromisoformat(run["day"]),
+            "start": datetime.fromisoformat(run["start"]),
+        }
+        for row in held.values()
+        for run in row["runs"]
+    ]
+    work_from = max(
+        modes_from, datetime.combine(needed - timedelta(days=1), datetime.min.time(), zone)
+    )
+    if work_from >= end:
+        return measured, runs
+    modes, outdoor = mode_readings(work_from)
+    if not modes.get(heatpump.HOT_WATER_MODE):
+        return measured, runs
+    fresh, fresh_runs = split_by_modes(modes, outdoor, work_from, end, litres)
+    fresh = {day: row for day, row in fresh.items() if day >= needed}
+    fresh_runs = [run for run in fresh_runs if run["day"] >= needed]
+    try:
+        by_day: dict = {day: {"split": row, "runs": []} for day, row in fresh.items()}
+        # A day without figures (nothing collected) is kept too, so it is not tried again
+        day = needed
+        while day < end.astimezone(zone).date():
+            by_day.setdefault(day, {"split": None, "runs": []})
+            day += timedelta(days=1)
+        for run in fresh_runs:
+            by_day.setdefault(run["day"], {"split": None, "runs": []})["runs"].append(
+                {**run, "day": run["day"].isoformat(), "start": run["start"].isoformat()}
+            )
+        # Plain JSON only: anything that would not come back as it went in is not kept
+        keep_days(
+            "mode_split", version, {d: json.loads(json.dumps(r)) for d, r in by_day.items()}, now
+        )
+    except (TypeError, ValueError):
+        log.warning("Could not keep the heat pump's days; they are worked out each time")
+    return {**measured, **fresh}, sorted([*runs, *fresh_runs], key=lambda run: run["start"])
 
 
 MODE_BUCKET = 120  # seconds: the heat pump's modes, averaged over two minutes
@@ -2144,17 +2211,16 @@ def heat_pump_and_weather() -> dict:
     result.update(heating.analyse(used, temperature))
     splitting = (devices.CIRCUIT, devices.EV, devices.HEAT_PUMP, settings().ev_on_smart_load)
     from_tank = hotwater.by_tank(samples, start, end, zone, *splitting, HALF_HOURLY_GAP)
-    modes, outdoor = mode_readings(start)
     measured_modes: dict = {}
     runs: list = []
     litres = (design or {}).get("cylinder_litres")
-    if modes.get(heatpump.HOT_WATER_MODE):
+    first = database().first_time(heatpump.HOT_WATER_MODE)
+    if first and first < end:
         # The modes are recent, and read often: worth finer electricity readings.
         # From the first whole day of them.
-        first = modes[heatpump.HOT_WATER_MODE][0][0]
         midnight = local_midnight(first, zone)
         modes_from = max(start, midnight if midnight == first else midnight + timedelta(days=1))
-        measured_modes, runs = split_by_modes(modes, outdoor, modes_from, end, litres)
+        measured_modes, runs = split_by_modes_kept(modes_from, end, litres, design, now)
     yesterday = (end - timedelta(days=1)).astimezone(zone).date()
     if measured_modes:
         meter = heat_meter_readings(start, end)

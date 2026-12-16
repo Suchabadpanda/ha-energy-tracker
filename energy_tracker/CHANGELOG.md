@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.59.0
+
+- **The heat pump's figures are much quicker to work out.** Splitting its use between
+  heating and hot water, and finding the reheats, went through every two-minute reading
+  since the modes were first collected, each time the figures were needed (on a test
+  database like a year's real one: 3.9 s of 4.1, and several times that on a Home
+  Assistant Green). Days that are over are now kept in the database, as the costs by device
+  already were, so only the days since the last kept one are worked out: 0.57 s for the
+  same figures, identical to the last decimal. They survive a restart; a day's readings
+  arriving late, a new version, or changed rates, settings or cylinder size work them out
+  again.
+
 ## 0.58.0
 
 - **The heat pump's figures no longer go cold every half hour.** With a Home Assistant

@@ -400,6 +400,33 @@ def test_heating_endpoint_gives_the_estimated_scop_from_the_modes():
     assert week["days"] >= 4 and week["scop"] and 1.5 < week["scop"] < 6
 
 
+def test_the_days_split_by_mode_are_kept_and_give_the_same_figures():
+    """Days that are over are kept in the database, so only the days since are worked out
+    again (the whole history took tens of seconds on a small Home Assistant box)."""
+    test_heating_endpoint_gives_the_estimated_scop_from_the_modes()  # six days of readings
+    first = client.get("/api/heating").json()
+    db = api.database()
+    kept = db.day_figures("mode_split", next(iter(_versions(db)), ""))
+    assert len(kept) >= 4 and all(set(row) == {"split", "runs"} for row in kept.values())
+    assert sum(len(row["runs"]) for row in kept.values()) >= 3
+
+    api.clear_caches()  # as after a restart: worked out again from the kept days
+    assert client.get("/api/heating").json() == first
+
+    # A reading arriving late for a past day: that day on is worked out afresh, the same
+    late = datetime.now(UTC) - timedelta(days=2)
+    db.insert_readings([(late.replace(second=7), weather.METRIC, 6.0)])
+    api.clear_caches()
+    assert len(db.day_figures("mode_split", next(iter(_versions(db)), ""))) < len(kept)
+    assert client.get("/api/heating").json() == first
+
+
+def _versions(db):
+    with db._connect() as conn:  # noqa: SLF001 - which version the days were kept with
+        rows = conn.execute("SELECT DISTINCT version FROM day_figures WHERE kind = 'mode_split'")
+        return [version for (version,) in rows]
+
+
 def test_stale_modes_during_a_catch_up_count_as_hot_water():
     """Water heater "off" and heating off all night, as SmartThings left them; the tank froze
     then jumped. The reheat's electricity should be hot water, not standby or heating."""
@@ -684,16 +711,26 @@ def test_a_day_with_a_hole_or_a_reset_in_the_meter_is_left_out():
 
 
 def test_defrosts_taking_heat_back_count_against_the_day():
-    heating = [(t, v - (0.3 if t >= DAY + timedelta(hours=23) else 0)) for t, v in _meter(DAY, 25, 1.0)]
-    found = heatpump.metered_heat(heating, _meter(DAY, 25, 0.0), DAY, DAY + timedelta(days=1), LONDON)
+    heating = [
+        (t, v - (0.3 if t >= DAY + timedelta(hours=23) else 0)) for t, v in _meter(DAY, 25, 1.0)
+    ]
+    found = heatpump.metered_heat(
+        heating, _meter(DAY, 25, 0.0), DAY, DAY + timedelta(days=1), LONDON
+    )
     assert found[DAY.date()]["heating_heat_kwh"] == pytest.approx(23.7)
 
 
 def test_metered_days_use_their_heat_and_calibrate_the_days_before():
     days = [DAY.date() + timedelta(days=i) for i in range(3)]
     measured = {
-        d: {"hot_water_kwh": 2.0, "heating_kwh": 6.0, "other_kwh": 0.3, "ideal": 72.0,
-            "ideal_kwh": 6.0, "pairs": []}
+        d: {
+            "hot_water_kwh": 2.0,
+            "heating_kwh": 6.0,
+            "other_kwh": 0.3,
+            "ideal": 72.0,
+            "ideal_kwh": 6.0,
+            "pairs": [],
+        }
         for d in days
     }
     metered = {d: {"heating_heat_kwh": 24.0, "hot_water_heat_kwh": 6.0} for d in days}
@@ -717,10 +754,25 @@ def test_metered_days_use_their_heat_and_calibrate_the_days_before():
 
 def test_too_little_metered_keeps_the_usual_calibration():
     day = DAY.date()
-    measured = {day: {"hot_water_kwh": 1.0, "heating_kwh": 4.0, "other_kwh": 0.0, "ideal": 48.0,
-                      "ideal_kwh": 4.0, "pairs": []}}
+    measured = {
+        day: {
+            "hot_water_kwh": 1.0,
+            "heating_kwh": 4.0,
+            "other_kwh": 0.0,
+            "ideal": 48.0,
+            "ideal_kwh": 4.0,
+            "pairs": [],
+        }
+    }
     found = heatpump.estimate(
-        {}, {day: 6.0}, measured, [], {}, None, day, None,
+        {},
+        {day: 6.0},
+        measured,
+        [],
+        {},
+        None,
+        day,
+        None,
         metered={day: {"heating_heat_kwh": 16.0, "hot_water_heat_kwh": 3.0}},
     )
     assert found["eta_source"] == "assumed" and found["hot_water_cop_source"] == "assumed"
