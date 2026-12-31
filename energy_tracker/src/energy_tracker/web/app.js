@@ -1842,6 +1842,178 @@ comfortForm?.addEventListener("submit", async event => {
   } catch (err) { document.getElementById("comfort-message").textContent = err.message; }
 });
 
+// --- Drift watch, "Did that change help?" and rooms that lose heat ---------------------------
+
+const tableCell = (text, className = "num") => Object.assign(document.createElement("td"), { textContent: text, className });
+const figure = (value, unit, digits) => value === null || value === undefined ? "–"
+  : (value < 0 && Number(value.toFixed(digits)) !== 0 ? "−" : "") + Math.abs(value).toFixed(digits) + (unit ? (unit === "%" ? "" : " ") + unit : "");
+const signedFigure = (value, unit, digits) => (Number(Math.abs(value).toFixed(digits)) === 0 ? "" : value > 0 ? "+" : "") + figure(value, unit, digits);
+const notesText = notes => notes.map(n => dayLabel(n.day) + ": " + n.text).join("; ");
+
+function renderDrift(data) {
+  const summary = document.getElementById("drift-summary");
+  const table = document.getElementById("drift-table");
+  const found = document.getElementById("drift-found");
+  const hint = document.getElementById("drift-hint");
+  table.hidden = !data.has_data;
+  found.replaceChildren();
+  hint.textContent = "";
+  if (!data.has_data) {
+    summary.textContent = "Looks for slow changes, once there are about two and a half weeks of readings to compare. " +
+      "It needs the outdoor temperature and the heat pump's use" + (data.waiting.length ? "; still waiting for enough of: " + data.waiting.join(", ") : "") + ".";
+    return;
+  }
+  const tripped = data.checks.filter(c => c.tripped);
+  summary.textContent = tripped.length
+    ? "The last 7 days against the 28 before them, allowing for the weather:"
+    : "Nothing has drifted. The last 7 days are in line with the 28 before them, allowing for the weather.";
+  found.replaceChildren(...tripped.map(c => {
+    const li = document.createElement("li");
+    li.append(Object.assign(document.createElement("strong"), { textContent: c.name + " is " + c.direction + " " +
+      figure(Math.abs(c.change), c.unit, c.digits) + (c.percent !== null && !c.key.startsWith("room:") ? " (" + Math.abs(c.percent) + "%)" : "") + "." }),
+      " " + c.means);
+    return li;
+  }));
+  document.getElementById("drift-rows").replaceChildren(...data.checks.map(c => {
+    const tr = document.createElement("tr");
+    tr.append(tableCell(c.name, ""), tableCell(figure(c.usual, c.unit, c.digits)), tableCell(figure(c.now, c.unit, c.digits)),
+      tableCell(signedFigure(c.change, c.unit, c.digits)), tableCell(c.tripped ? "Look into it" : "Fine", c.tripped ? "verdict-short" : "verdict-right"));
+    return tr;
+  }));
+  hint.textContent = (tripped.length && data.notes.length ? "You noted in these weeks: " + notesText(data.notes) + ". If one of them is the reason, there is nothing to look into. " : "") +
+    "A check trips only when the change is big enough to matter and more than chance would give. " +
+    (data.waiting.length ? "Not enough readings yet for: " + data.waiting.join(", ") + "." : "");
+}
+async function refreshDrift() {
+  if (!onPage("drift-summary") || !sectionOpen("drift-heading")) return;
+  try { renderDrift(await getJson("api/drift")); }
+  catch (err) { document.getElementById("drift-summary").textContent = "Could not work it out (" + err.message + ")."; }
+}
+
+const changeForm = document.getElementById("change-form");
+let changeNotesFilled = false;
+async function fillChangeNotes() {
+  if (changeNotesFilled) return;
+  changeNotesFilled = true;
+  const { notes } = await getJson("api/notes").catch(() => ({ notes: [] }));
+  const option = (value, text) => Object.assign(document.createElement("option"), { value, textContent: text });
+  changeForm.elements.note.replaceChildren(option("", notes.length ? "Choose a note, or enter a day" : "Enter a day (or add notes under Settings)"),
+    ...notes.map(n => option(n.day, dayLabel(n.day) + ": " + n.text)));
+  try {
+    const kept = localStorage.getItem("change-day");
+    if (kept) changeForm.elements.day.value = kept;
+    if (notes.some(n => n.day === kept)) changeForm.elements.note.value = kept;
+  } catch { /* nothing kept */ }
+}
+const CHANGE_WORDS = { better: "Better", worse: "Worse", same: "No clear change", changed: "Changed" };
+function renderChange(data) {
+  const summary = document.getElementById("change-summary");
+  const table = document.getElementById("change-table");
+  const hint = document.getElementById("change-hint");
+  table.hidden = !data.has_data;
+  hint.textContent = "";
+  if (!data.has_data) {
+    summary.textContent = data.days_wanted && data.before
+      ? "Too soon: " + data.days_wanted + " more whole " + (data.days_wanted === 1 ? "day" : "days") + " needed after the change. Two weeks give a much firmer answer."
+      : "There are not enough days of heat pump readings around " + dayLabel(data.day) + " to compare.";
+    return;
+  }
+  summary.textContent = data.summary;
+  const text = (value, r) => r.key === "heat_pump_gbp" ? money(value) : figure(value, r.unit, r.digits);
+  document.getElementById("change-rows").replaceChildren(...data.rows.map(r => {
+    const tr = document.createElement("tr");
+    const moved = r.key === "heat_pump_gbp" ? (r.change > 0 ? "+" : "") + money(r.change) : signedFigure(r.change, r.unit, r.digits);
+    const change = tableCell(moved);
+    change.title = "Days like these differ by up to " + text(r.margin, r) + " by chance";
+    tr.append(tableCell(r.name + (r.key === "heat_pump_gbp" ? " a day" : ""), ""), tableCell(text(r.before, r)), tableCell(text(r.expected, r)),
+      tableCell(text(r.after, r)), change,
+      tableCell(CHANGE_WORDS[r.verdict], { better: "better", worse: "worse" }[r.verdict] ?? ""));
+    return tr;
+  }));
+  const others = data.notes.filter(n => n.day !== data.day);
+  const same = data.notes.filter(n => n.day === data.day);
+  hint.textContent = data.before.days + " days before (" + data.before.temperature + " °C outside on average) against " +
+    data.after.days + " after (" + data.after.temperature + " °C). " +
+    (others.length || same.length > 1 ? "Also noted in these days, and could be the reason instead: " + notesText(same.length > 1 ? data.notes : others) + ". " : "") +
+    (data.cop_not_measured_before ? "The COPs are left out: the heat meter did not cover enough of the days before, and a measured COP cannot be set against an estimated one. " : "") +
+    "\"Before, in the later weather\" is what the days before would have averaged had it been as cold as the days after. The day of the change itself is left out.";
+}
+async function refreshChange() {
+  if (!onPage("change-form") || !sectionOpen("change-heading")) return;
+  await fillChangeNotes();
+  const day = changeForm.elements.day.value;
+  if (!day) {
+    document.getElementById("change-summary").textContent = "Choose something you changed about the heating, and the days before it are set against the days after, in the same weather.";
+    document.getElementById("change-table").hidden = true;
+    return;
+  }
+  try { renderChange(await getJson("api/change?day=" + day + "&days=" + document.getElementById("change-days").value)); }
+  catch (err) { document.getElementById("change-summary").textContent = "Could not work it out (" + err.message + ")."; }
+}
+changeForm?.addEventListener("submit", event => event.preventDefault());
+changeForm?.addEventListener("change", event => {
+  const { note, day } = changeForm.elements;
+  if (event.target === note && note.value) day.value = note.value;
+  if (event.target === day) note.value = [...note.options].some(o => o.value === day.value) ? day.value : "";
+  try { localStorage.setItem("change-day", day.value); } catch { /* not kept */ }
+  refreshChange();
+});
+document.getElementById("change-days")?.addEventListener("change", refreshChange);
+
+function renderLeaks(data) {
+  const summary = document.getElementById("leaks-summary");
+  const table = document.getElementById("leaks-table");
+  const hint = document.getElementById("leaks-hint");
+  table.hidden = !data.rooms.length || !data.rooms.some(r => r.pauses);
+  hint.textContent = "";
+  if (!data.rooms.length) {
+    summary.textContent = data.why === "power"
+      ? "Needs the heat pump's power readings (the smart load circuit), to tell when the radiators are off."
+      : "Add your rooms under Rooms and target, above.";
+    return;
+  }
+  const ready = data.rooms.filter(r => r.ready);
+  if (!ready.length) {
+    summary.textContent = "Watches how each room cools at night while the radiators get no heat. It needs " + data.needs_hours +
+      " hours of that for each room; the most so far is " + Math.max(...data.rooms.map(r => r.hours)).toFixed(1) + ".";
+  } else {
+    const out = ready.filter(r => r.stands_out);
+    const names = out.map(r => r.name).join(" and ");
+    summary.textContent = out.length
+      ? names + (out.length > 1 ? " lose" : " loses") + " heat faster than the rest: " + out.map(r => r.rate.toFixed(2) + " °C an hour").join(" and ") +
+        ", against " + data.average.toFixed(2) + " on average. Look there first for draughts, thin insulation or an open vent."
+      : "No room stands out: they all cool at about the same speed.";
+  }
+  const most = Math.max(...ready.map(r => r.rate), 0.01);
+  document.getElementById("leaks-rows").replaceChildren(...data.rooms.map(r => {
+    const tr = document.createElement("tr");
+    const bar = document.createElement("td");
+    if (r.ready) {
+      const track = Object.assign(document.createElement("div"), { className: "progress" });
+      const fill = Object.assign(document.createElement("div"), { className: "bar" });
+      fill.style.width = (r.rate / most * 100).toFixed(0) + "%";
+      if (r.stands_out) fill.style.background = "var(--warn)";
+      track.append(fill);
+      bar.append(track);
+    }
+    const rate = tableCell(r.ready ? r.rate.toFixed(2) + " °C an hour" : "–");
+    if (r.ready) rate.title = "Give or take " + r.margin.toFixed(2);
+    tr.append(tableCell(r.name, ""), rate, bar, tableCell(r.times === null ? "–" : r.times.toFixed(1) + "×"),
+      tableCell(!r.behind ? "–" : !r.behind.sure ? "keeps up" : (r.behind.per_10 > 0 ? "+" : "") + figure(r.behind.per_10, "°C", 1)),
+      tableCell(r.hours.toFixed(0) + " h, " + r.pauses + " pauses"));
+    return tr;
+  }));
+  hint.textContent = "From the last " + data.days + " nights, 22:00 to 07:00, whenever the heat pump was heating the hot water or resting for 45 minutes or more. " +
+    "The speed is what it would be with the room " + data.standard_c + " °C warmer than outside. \"When 10 °C colder outside\" is how much a room falls behind " +
+    "the rest of the house in the cold: a leaky room does, and so does one whose radiator is too small. " +
+    "A room with its air conditioning heating at night will look better than it is, and different makes of sensor report at different speeds, so trust the order more than the exact figures.";
+}
+async function refreshLeaks() {
+  if (!onPage("leaks-summary") || !sectionOpen("leaks-heading")) return;
+  try { renderLeaks(await getJson("api/leaks")); }
+  catch (err) { document.getElementById("leaks-summary").textContent = "Could not work it out (" + err.message + ")."; }
+}
+
 // --- Supply headroom -----------------------------------------------------------------------
 
 const headroomForm = document.getElementById("headroom-form");
@@ -4544,6 +4716,9 @@ function refreshEverything() {
   refreshHeadroom();
   refreshOvernight();
   refreshComfort();
+  refreshDrift();
+  refreshChange();
+  refreshLeaks();
   refreshMonth();
 }
 
@@ -4665,7 +4840,8 @@ const SECTION_LOADERS = {
   "yearly-heading": () => refreshYearly(), "heating-heading": () => refreshHeating(),
   "averages-heading": () => refreshAverages(), "upgrade-heading": () => refreshUpgrade(),
   "headroom-heading": () => refreshHeadroom(), "overnight-heading": () => refreshOvernight(),
-  "comfort-heading": () => refreshComfort(),
+  "comfort-heading": () => refreshComfort(), "drift-heading": () => refreshDrift(),
+  "change-heading": () => refreshChange(), "leaks-heading": () => refreshLeaks(),
 };
 function setFolded(h2, fold) {
   const wasFolded = h2.getAttribute("aria-expanded") === "false";
@@ -4777,7 +4953,7 @@ const PAGES = [
   ["overview", "Overview", "./", "How everything stands, at a glance"],
   ["today", "Today", "today", "Live figures, today's cost and energy, power charts"],
   ["history", "History", "history", "Past days to years, each month's cost, reports, averages, performance, upgrades"],
-  ["devices", "Devices", "devices", "Running costs by device, the heat pump, room comfort, supply headroom, overnight charge"],
+  ["devices", "Devices", "devices", "Running costs by device, drift watch, the heat pump, heating changes, room comfort, supply headroom, overnight charge"],
   ["money", "Money", "money", "Return on investment, income, bills, other tariffs"],
   ["settings", "Settings", "settings", "Tariff rates, notes, backup, older history"],
 ];
@@ -4892,6 +5068,12 @@ async function start() {
   every(60 * MINUTE, refreshUpgrade);
   refreshComfort();
   every(15 * MINUTE, refreshComfort);
+  refreshDrift();
+  every(60 * MINUTE, refreshDrift);
+  refreshChange();
+  every(60 * MINUTE, refreshChange);
+  refreshLeaks();
+  every(60 * MINUTE, refreshLeaks);
   refreshHeadroom();
   every(30 * MINUTE, refreshHeadroom);
   refreshOvernight();

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-VALID_KINDS = {"power", "energy", "percent"}
+VALID_KINDS = {"power", "energy", "percent", "pressure"}
 
 ADDON_OPTIONS_FILE = Path("/data/options.json")
 ADDON_METRICS_OVERRIDE = Path("/config/metrics.toml")  # the add-on's own config folder
@@ -48,6 +48,7 @@ HEAT_PUMP_METRIC = "heat_pump_energy_total"
 # electricity counters.
 HEAT_METER_HEATING = "heat_meter_heating"
 HEAT_METER_HOT_WATER = "heat_meter_hot_water"
+WATER_PRESSURE = "water_pressure"  # bar in the heating circuit, for the drift watch
 
 
 def load_metrics(
@@ -55,6 +56,7 @@ def load_metrics(
     heat_pump_entity: str = "",
     heat_meter_heating_entity: str = "",
     heat_meter_hot_water_entity: str = "",
+    water_pressure_entity: str = "",
 ) -> list[Metric]:
     """Read and validate the metric definitions.
 
@@ -87,6 +89,10 @@ def load_metrics(
     ):
         if entity and name not in names:
             metrics.append(Metric(name, entity, "energy", label))
+    if water_pressure_entity and WATER_PRESSURE not in names:
+        metrics.append(
+            Metric(WATER_PRESSURE, water_pressure_entity, "pressure", "Heating water pressure")
+        )
     return metrics
 
 
@@ -133,6 +139,8 @@ class Settings:
     # model, and they calibrate the model for the days before it.
     heat_meter_heating_entity: str = ""
     heat_meter_hot_water_entity: str = ""
+    # The heating circuit's water pressure, for the drift watch to notice a slow leak.
+    water_pressure_entity: str = ""
     # What the Sigenergy "smart load 1" port feeds, as shown on the dashboard.
     smart_load_label: str = "Heat pump"
     # True if the EV charger is wired through the smart load port, so its use is taken off
@@ -218,6 +226,7 @@ def load_settings() -> Settings:
             heat_meter_hot_water_entity=str(
                 options.get("heat_meter_hot_water_entity") or ""
             ).strip(),
+            water_pressure_entity=str(options.get("water_pressure_entity") or "").strip(),
             ev_on_smart_load=_flag(options.get("ev_on_smart_load"), True),
             edit_access=_choice(
                 options.get("edit_access"), ("everyone", "admins", "owner"), "admins"
@@ -256,6 +265,7 @@ def load_settings() -> Settings:
         flow_temperature_entity=(env.get("FLOW_TEMPERATURE_ENTITY") or "").strip(),
         heat_meter_heating_entity=(env.get("HEAT_METER_HEATING_ENTITY") or "").strip(),
         heat_meter_hot_water_entity=(env.get("HEAT_METER_HOT_WATER_ENTITY") or "").strip(),
+        water_pressure_entity=(env.get("WATER_PRESSURE_ENTITY") or "").strip(),
         ev_on_smart_load=_flag(env.get("EV_ON_SMART_LOAD"), True),
         import_rate_entity=(env.get("IMPORT_RATE_ENTITY") or "").strip(),
         smart_slot_schedule_entity=(env.get("SMART_SLOT_SCHEDULE_ENTITY") or "").strip(),

@@ -14,7 +14,7 @@ Overview is the general picture; the others are for looking further into somethi
 | **Overview** | How everything stands at a glance (see below) |
 | **Today** | Right now, Cost today, Cost by device, Energy today, the power charts |
 | **History** | History, the month's cost, Monthly summary, Yearly report, Costs by year, Averages, Performance, Before and after an upgrade |
-| **Devices** | Running costs by device, Heat pump and the weather (with the estimated SCOP and heat generated), Room comfort and balance, Supply headroom, Overnight charge |
+| **Devices** | Running costs by device, Drift watch, Did that change help?, Rooms that lose heat, Heat pump and the weather (with the estimated SCOP and heat generated), Room comfort and balance, Supply headroom, Overnight charge |
 | **Money** | Return on investment, Extra income, Bill check, Compare tariffs, Tariff switch planner |
 | **Settings** | Tariff rates, Notes, Backup and restore, Older history |
 
@@ -148,6 +148,7 @@ their own mean cheaper or better, and dearer or a problem.
 | `backfill_days` | 10 | How far back to fill gaps from Home Assistant's history. 0 turns it off. |
 | `detail_days` | 30 | How long full-detail readings are kept before being thinned to one per 5 minutes. |
 | `keep_years` | 10 | Readings older than this are deleted, a day's worth each day, so storage stops growing. Costs for months older than this are no longer shown. |
+| `water_pressure_entity` | (empty) | The heating circuit's water pressure sensor (bar, kPa or psi). The drift watch then looks for a slow leak. Its history starts when this is set. |
 | `currency_symbol` | £ | The symbol shown before amounts of money. |
 | `currency_minor` | p | The small unit prices are entered in, such as p or c. One hundred of them make one of the main unit. |
 | `axle_event_entity` | sensor.axle_event | Only for the manual Axle set-up with a differently named sensor. The HACS "Axle VPP" integration is found without it. |
@@ -543,6 +544,62 @@ The spread is how far apart the warmest and coldest rooms were in the same hour,
 the balance between rooms, whatever the overall level. A spread above about 2 °C says the
 rooms are far apart: balancing the radiators, or smart radiator valves, would even them
 out before the heating is turned up. Today is counted once it is over.
+
+## Drift watch
+
+Looks for slow changes that nothing else would point out: the last 7 whole days against the 28
+before them. Each figure is fitted against how cold its day was, so a cold week does not count
+as a fault.
+
+A check trips only when the change is both large enough to matter and more than chance would
+give (at the 99% level, as there are a dozen checks looked at every day):
+
+| Check | Trips at |
+|---|---|
+| Heating electricity | 15% and 1 kWh a day more |
+| Heating COP | 10% and 0.2 lower |
+| Hot water COP | 12% and 0.25 lower |
+| Hot water electricity | 25% and 0.5 kWh a day more |
+| Always-on load (the lowest tenth of midnight to 06:00, without the heat pump and car) | 25% and 40 W more |
+| Water pressure (each day's highest hour, needs `water_pressure_entity`) | 5% and 0.12 bar lower |
+| Each room's temperature | 0.7 °C colder |
+| Battery efficiency (allowing for how full it was at each end) | 4 points lower |
+
+It cannot tell a fault from something you did on purpose, so your notes from those weeks are
+shown with it. A figure needs 10 of the 28 days and 5 of the 7. The first figures of each day
+come after midnight.
+
+## Did that change help?
+
+Choose a note, or enter the day you changed something about the heating. The 7, 14 or 28 days
+before it are set against the days after, **in the same weather**: each figure is fitted against
+how cold its day was, and what the cold does not explain is the change.
+
+- **Before, in the later weather** is what the days before would have averaged had it been as
+  cold as the days after. That is the figure to compare **After** with.
+- **No clear change** means days like these differ by that much by chance. Point at a change for
+  how much that is. More days make it firmer.
+- The day of the change is left out, and at least 4 whole days are needed on each side.
+- Other notes from those days are listed: with two changes close together, nothing here can say
+  which of them did it.
+- If the house was cooler afterwards, that saves electricity by itself, and it says so.
+- COPs are left out where a heat meter covers only one side: a measured COP cannot be set
+  against an estimated one.
+
+## Rooms that lose heat
+
+At night, whenever the radiators get no heat for 45 minutes or more (the heat pump is heating
+the hot water, or resting), every room starts to cool. How fast, for how much colder it is
+outside, is how leaky the room is. The rooms and their sensors are those under **Rooms and
+target**, and it needs the smart load circuit's power readings.
+
+- **Cools by** is the speed with the room 20 °C warmer than outside, over the last 60 nights.
+  The first 15 minutes of each pause are left out, while the radiators are still warm. A room is
+  ranked after 8 hours of pauses.
+- **When 10 °C colder outside** is how far the room falls behind the rest of the house in the
+  cold. A leaky room does, and so does one whose radiator is too small.
+- Air conditioning heating a room at night hides its leaks, and different makes of sensor report
+  at different speeds. Trust the order more than the exact figures.
 
 ## Supply headroom
 

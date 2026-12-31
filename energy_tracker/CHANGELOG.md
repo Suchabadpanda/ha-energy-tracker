@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.63.0
+
+Three new sections on the Devices page, all allowing for the weather:
+
+- **Drift watch.** The last 7 days against the 28 before them: heating and hot water
+  electricity, both COPs, the always-on load, each room's temperature, the battery's efficiency
+  and, if you name its sensor, the heating's water pressure. A check trips only when the change
+  is big enough to matter and more than chance would give. The Panda Dashboard (next version)
+  lists what trips under Attention.
+- **Did that change help?** Choose a note, or a day, and the 7, 14 or 28 days before it are set
+  against those after, in the same weather, with a plain answer: better, worse, or too close to
+  call. Anything else you noted in those days is listed, as it could be the reason instead.
+- **Rooms that lose heat.** Ranks the rooms by how fast they cool at night while the radiators
+  get no heat (during a hot water reheat, say), and shows which fall behind when it is colder.
+- New option `water_pressure_entity`, for the drift watch. Without it that check is left out.
+- No existing figure changes.
+
+How to check this release: open Devices. Drift watch needs about two and a half weeks of
+readings, and Rooms that lose heat needs 8 hours of night-time pauses for each room; both say
+what they are waiting for.
+
 ## 0.62.1
 
 - **Overview: a year's electricity by device.** What the house, the car and the heat pump used

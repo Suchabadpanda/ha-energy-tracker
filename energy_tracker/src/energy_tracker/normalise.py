@@ -1,4 +1,4 @@
-"""Convert raw Home Assistant states into numbers in standard units (kW, kWh, %)."""
+"""Convert raw Home Assistant states into numbers in standard units (kW, kWh, %, bar)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ _FACTORS: dict[str, dict[str, float]] = {
     "power": {"W": 0.001, "kW": 1.0, "MW": 1000.0},
     "energy": {"Wh": 0.001, "kWh": 1.0, "MWh": 1000.0},
     "percent": {"%": 1.0},
+    "pressure": {"bar": 1.0, "mbar": 0.001, "kPa": 0.01, "Pa": 0.00001, "psi": 0.0689476},
 }
 
 _NOT_A_READING = {"", "unavailable", "unknown", "none"}

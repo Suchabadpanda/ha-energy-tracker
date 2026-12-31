@@ -49,6 +49,22 @@
     </div>
   </div>
 
+  <div id="drift-section">
+    <h2 id="drift-heading">Drift watch</h2>
+    <div class="chart">
+      <div class="hint" id="drift-summary" style="margin-top: 0;"></div>
+      <ul id="drift-found" class="findings"></ul>
+      <div class="table-scroll" id="drift-table" hidden>
+        <table>
+          <thead><tr><th>Check</th><th class="num">Usual, for this weather</th><th class="num">Last 7 days</th>
+            <th class="num">Change</th><th></th></tr></thead>
+          <tbody id="drift-rows"></tbody>
+        </table>
+      </div>
+      <div class="hint" id="drift-hint"></div>
+    </div>
+  </div>
+
   <div id="heating-section">
     <h2 id="heating-heading">Heat pump and the weather</h2>
     <div class="tiles" id="heating-tiles"></div>
@@ -151,6 +167,32 @@
     </details>
   </div>
 
+  <div id="change-section">
+    <div class="filters">
+      <h2 id="change-heading">Did that change help?</h2>
+      <select id="change-days" aria-label="Days either side">
+        <option value="7">7 days either side</option>
+        <option value="14" selected>14 days either side</option>
+        <option value="28">28 days either side</option>
+      </select>
+    </div>
+    <div class="chart">
+      <form id="change-form">
+        <label>What changed <select name="note"></select></label>
+        <label>Day it changed <input type="date" name="day" required></label>
+      </form>
+      <p id="change-summary" class="finding"></p>
+      <div class="table-scroll" id="change-table" hidden>
+        <table>
+          <thead><tr><th></th><th class="num">Before</th><th class="num">Before, in the later weather</th>
+            <th class="num">After</th><th class="num">Change</th><th></th></tr></thead>
+          <tbody id="change-rows"></tbody>
+        </table>
+      </div>
+      <div class="hint" id="change-hint"></div>
+    </div>
+  </div>
+
   <div id="comfort-section">
     <div class="filters">
       <h2 id="comfort-heading">Room comfort and balance</h2>
@@ -216,6 +258,22 @@
         <div id="comfort-message" style="grid-column: 1 / -1; font-size: 13px; min-height: 18px; color: var(--muted);"></div>
       </form>
     </details>
+  </div>
+
+  <div id="leaks-section">
+    <h2 id="leaks-heading">Rooms that lose heat</h2>
+    <div class="chart">
+      <div class="hint" id="leaks-summary" style="margin-top: 0;"></div>
+      <div class="table-scroll" id="leaks-table" hidden>
+        <table class="hour-bars">
+          <thead><tr><th>Room</th><th class="num">Cools by</th><th style="width: 35%;"></th>
+            <th class="num">Against the average</th><th class="num">When 10 °C colder outside</th>
+            <th class="num">Measured over</th></tr></thead>
+          <tbody id="leaks-rows"></tbody>
+        </table>
+      </div>
+      <div class="hint" id="leaks-hint"></div>
+    </div>
   </div>
 
   <div id="headroom-section">

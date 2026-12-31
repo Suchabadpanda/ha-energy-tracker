@@ -33,12 +33,15 @@ from . import (
     averages,
     billcheck,
     billreader,
+    change,
     collector,
     comfort,
     db,
     devices,
+    drift,
     ha_prices,
     headroom,
+    heatdays,
     heatgen,
     heating,
     heatpump,
@@ -46,6 +49,7 @@ from . import (
     hotwater,
     import_history,
     income,
+    leaks,
     live,
     lookup,
     overnight,
@@ -62,6 +66,7 @@ from . import (
 from .config import (
     HEAT_METER_HEATING,
     HEAT_METER_HOT_WATER,
+    WATER_PRESSURE,
     Metric,
     Settings,
     load_metrics,
@@ -97,6 +102,7 @@ def metrics_by_name() -> dict[str, Metric]:
             heat_pump_entity=settings().heat_pump_energy_entity,
             heat_meter_heating_entity=settings().heat_meter_heating_entity,
             heat_meter_hot_water_entity=settings().heat_meter_hot_water_entity,
+            water_pressure_entity=settings().water_pressure_entity,
         )
     }
 
@@ -151,7 +157,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.62.1", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.63.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -269,7 +275,7 @@ def healthz() -> dict:
 @app.get("/api/metrics")
 def list_metrics() -> list[dict]:
     """The metrics being collected, with their labels and units."""
-    units = {"power": "kW", "energy": "kWh", "percent": "%"}
+    units = {"power": "kW", "energy": "kWh", "percent": "%", "pressure": "bar"}
     return [
         {"name": m.name, "label": m.label, "kind": m.kind, "unit": units[m.kind]}
         for m in metrics_by_name().values()
@@ -1146,6 +1152,8 @@ def keep_figures_ready(stop: threading.Event) -> None:
         # The heat pump's split and COP: always kept ready, as the Panda Dashboard asks
         # for it (through ingress, with a time limit) even when this page is never opened
         ("", heat_pump_and_weather, (), False),
+        # The Panda Dashboard lists anything the drift watch finds
+        ("", drift_found, (), False),
         ("overview", this_month_by_device, (), False),
         ("overview", years, (), True),
         ("overview", payback_figures, (), True),
@@ -1162,6 +1170,7 @@ def keep_figures_ready(stop: threading.Event) -> None:
         ("devices", device_costs, (), False),
         ("devices", heat_pump_and_weather, (), False),
         ("devices", room_comfort, ("comfort",), True),
+        ("devices", room_leaks, (), False),
         ("devices", supply_headroom, (None,), True),
         ("devices", overnight_charge, ("30d",), True),
         ("money", payback_figures, (), True),
@@ -2318,6 +2327,144 @@ def heat_pump_and_weather() -> dict:
         }
         result["scop"] = heating.scop(result, design, yesterday, hot_water)
     return result
+
+
+# --- Did that change help?, the drift watch, and rooms that lose heat ---------------------------
+
+
+def heat_days(first: date) -> dict[date, dict]:
+    """Each whole day's figures for the heat pump and the rooms, from `first`."""
+    zone = local_timezone()
+    begin = datetime.combine(first, clock(0), zone)
+    circuit, ev, load = "smart_load_power", "ev_charger_power", "load_power"
+    names = [circuit, ev, load, WATER_PRESSURE]
+    power = database().series(names[:3], begin, heatdays.BUCKET)
+    shared = settings().ev_on_smart_load
+    more = {
+        "always_on_kw": heatdays.always_on(power[load], power[circuit], power[ev], shared, zone),
+    }
+    if power[circuit]:
+        known = heatdays.circuit_known(power[circuit], power[ev], shared)
+        more["starts"] = heatdays.starts(known, zone)
+    pressure = database().series([WATER_PRESSURE], begin, 3600)[WATER_PRESSURE]
+    more["pressure_bar"] = heatdays.daily_highest(pressure, zone)
+    rooms = room_comfort("all")
+    return heatdays.gather(
+        heat_pump_and_weather(),
+        rooms if rooms["has_data"] else {},
+        device_days().get("days", {}),
+        more,
+    )
+
+
+def notes_between(first: date, last: date) -> list[dict]:
+    """Notes pinned to those days: what was changed on purpose."""
+    return [
+        note
+        for note in database().note_rows()
+        if first <= date.fromisoformat(str(note["day"])) <= last
+    ]
+
+
+@until_midnight
+def change_found(day: date, length: int) -> dict:
+    today_local = datetime.now(UTC).astimezone(local_timezone()).date()
+    return change.compare(heat_days(day - timedelta(days=length)), day, today_local, length)
+
+
+@app.get("/api/change")
+def change_comparison(day: date, days: Annotated[str, Query(pattern="^(7|14|28)$")] = "14") -> dict:
+    """The days before a change to the heating against those after it, in the same weather."""
+    length = change.LENGTHS[days]
+    found = change_found(day, length)
+    around = timedelta(days=length)
+    # Anything else noted in those days could be the reason instead. Read afresh each time:
+    # saving a note changes no figures, so it does not clear those that are kept.
+    return {
+        "has_data": bool(found["rows"]),
+        **found,
+        "notes": notes_between(day - around, day + around),
+    }
+
+
+def battery_drift(today_local: date) -> tuple[float, float, float] | None:
+    """The battery's efficiency (%) over the drift watch's usual days and its recent ones,
+    allowing for how full it was at each end, and the kWh charged in the recent ones."""
+    zone = local_timezone()
+    capacity = battery_size().get("kwh")
+    if not capacity:
+        return None
+    end = datetime.combine(today_local, clock(0), zone)
+    split = datetime.combine(today_local - timedelta(days=drift.RECENT_DAYS), clock(0), zone)
+    start = datetime.combine(split.date() - timedelta(days=drift.USUAL_DAYS), clock(0), zone)
+    samples = counter_samples(
+        [devices.CHARGE, devices.DISCHARGE], start - timedelta(hours=2), HALF_HOURLY, end
+    )
+    charge, discharge = (
+        Counter(samples[name], HALF_HOURLY_GAP) for name in (devices.CHARGE, devices.DISCHARGE)
+    )
+    first = charge.first_time
+    if not first or first > start + timedelta(days=1):
+        return None  # the usual days are not all there
+    levels = heatpump.Steps(
+        database().last_in_buckets(["battery_soc"], start - timedelta(hours=2), end, 1800)[
+            "battery_soc"
+        ]
+    )
+
+    def efficiency(a: datetime, b: datetime) -> tuple[float, float] | None:
+        held = [levels.mean(t - timedelta(hours=1), t) for t in (a, b)]
+        put, taken = charge.between(a, b), discharge.between(a, b)
+        if None in held or not put:
+            return None
+        stored = (held[1] - held[0]) / 100 * capacity
+        return (taken / (put - stored) * 100, put) if put - stored > 0 else None
+
+    usual, recent = efficiency(start, split), efficiency(split, end)
+    if not usual or not recent or not all(50 < e[0] <= 101 for e in (usual, recent)):
+        return None
+    return usual[0], recent[0], recent[1]
+
+
+@until_midnight
+def drift_found() -> dict:
+    today_local = datetime.now(UTC).astimezone(local_timezone()).date()
+    first = today_local - timedelta(days=drift.RECENT_DAYS + drift.USUAL_DAYS)
+    chosen = [(room.key, room.name) for room in comfort.parse(comfort_settings())]
+    return drift.check(heat_days(first), today_local, chosen, battery_drift(today_local))
+
+
+@app.get("/api/drift")
+def drift_watch() -> dict:
+    """Slow changes: the last 7 whole days against the 28 before them, in the same weather."""
+    found = drift_found()
+    today_local = datetime.now(UTC).astimezone(local_timezone()).date()
+    return {**found, "notes": notes_between(found["usual_from"], today_local)}
+
+
+@app.get("/api/leaks")
+@until_midnight
+def room_leaks() -> dict:
+    """Which rooms lose heat fastest, from how they cool at night with the radiators off."""
+    zone = local_timezone()
+    chosen = [(room.key, room.name) for room in comfort.parse(comfort_settings())]
+    result: dict = {"has_data": False, "rooms": [], "why": "rooms"}
+    if not chosen:
+        return result
+    end = local_midnight(datetime.now(UTC), zone)
+    start = end - leaks.LOOK_BACK
+    circuit, ev = "smart_load_power", "ev_charger_power"
+    power = database().series([circuit, ev, heatpump.HOT_WATER_MODE], start, leaks.BUCKET)
+    if not power[circuit]:
+        return {**result, "why": "power"}
+    names = {key: comfort.TEMPERATURE + key for key, _ in chosen}
+    series = database().series(list(names.values()), start, leaks.BUCKET)
+    outdoor = database().series([weather.METRIC], start, 3600)[weather.METRIC]
+    known = heatdays.circuit_known(power[circuit], power[ev], settings().ev_on_smart_load)
+    stops = leaks.pauses(known, power[heatpump.HOT_WATER_MODE], heatdays.RUNNING_KW, zone)
+    return leaks.rank(
+        chosen, {key: series[name] for key, name in names.items()}, outdoor, stops, zone
+    )
 
 
 # --- Running cost by device ----------------------------------------------------------------------
