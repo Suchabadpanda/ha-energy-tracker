@@ -31,6 +31,8 @@
     names, see "Using different sensors" in the documentation.
   </div>
 
+  <div id="reminders" role="status" hidden></div>
+
   <div class="ov">
     <section class="panel">
       <div class="ov-top">
@@ -97,9 +99,10 @@
       <div class="ends"><span id="ov-paid-share"></span><span id="ov-paid-when"></span></div>
     </section>
 
-    <section class="panel slim" id="ov-looks">
-      <h2 class="plain">Worth a look</h2>
-      <div class="ov-looks" id="ov-looks-list"><p>Checking…</p></div>
+    <section class="panel slim" id="ov-used">
+      <h2 class="plain"><a href="devices#device-costs-heading" id="ov-used-title">Used in the last 12 months</a></h2>
+      <div class="big"><span id="ov-used-total">–</span> <small>kWh</small></div>
+      <div class="device-bars" id="ov-used-bars"></div>
     </section>
     </div>
   </div>

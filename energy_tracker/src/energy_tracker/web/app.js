@@ -859,7 +859,6 @@ let currentRates = null;  // the tariff period in force today
 // Things about the rates that need attention, shown at the top of the page.
 function renderReminders(found) {
   const box = document.getElementById("reminders");
-  if (!box) return;  // the Overview lists them under Worth a look
   box.replaceChildren(...(found ?? []).map(r =>
     Object.assign(document.createElement("div"), { textContent: reminderText(r) })));
   box.hidden = !box.children.length;

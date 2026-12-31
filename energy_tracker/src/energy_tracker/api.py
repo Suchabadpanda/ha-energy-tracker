@@ -151,7 +151,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.62.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.62.1", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -1149,9 +1149,7 @@ def keep_figures_ready(stop: threading.Event) -> None:
         ("overview", this_month_by_device, (), False),
         ("overview", years, (), True),
         ("overview", payback_figures, (), True),
-        ("overview", overnight_charge, ("30d",), True),
-        ("overview", supply_headroom, (None,), True),
-        ("overview", bills, (), True),
+        ("overview", device_costs, (), False),
         ("history", this_month_by_device, (), False),
         ("history", device_days, (), False),  # History's cost by device
         ("history", years, (), True),

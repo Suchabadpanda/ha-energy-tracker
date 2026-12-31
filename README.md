@@ -20,7 +20,7 @@ The figures shown are made-up example data.
 
 **Overview: how everything stands, at a glance**
 
-![The Overview: today's cost, what is running the house, this month, each device's cost, heat pump, last 12 months and payback](docs/images/overview.png)
+![The Overview: today's cost, what is running the house, this month, each device's cost, heat pump, last 12 months, payback and the year by device](docs/images/overview.png)
 
 **Today: live figures, costs, energy and power**
 

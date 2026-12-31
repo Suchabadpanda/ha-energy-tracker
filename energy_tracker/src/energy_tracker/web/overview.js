@@ -124,7 +124,6 @@ let ovRates = null, ovPower = null;
 function overviewRates(data) {
   ovRates = data;
   drawStrip();
-  drawLooks();
 }
 async function refreshStrip() {
   try {
@@ -409,49 +408,28 @@ async function refreshOvPayback() {
     : month ? "Paid off about " + month : "";
 }
 
-// --- Worth a look ------------------------------------------------------------------------
+// --- What the year's electricity went on ---------------------------------------------------
 
-let ovNight = null, ovSupply = null, ovBills = null, ovLooksAsked = false;
-function drawLooks() {
-  if (!ovLooksAsked || !ovRates) return;
-  const found = [];
-  const add = (href, heading, text) => found.push({ href, heading, text });
-  for (const r of ovRates.reminders ?? []) {
-    if (r.kind === "fixed_ending") {
-      add("settings", "Fixed price ends " + (r.days === 0 ? "today" : r.days === 1 ? "tomorrow" : "in " + r.days + " days"),
-          r.tariff + ", on " + dayText(r.date) + ". Enter the rates that follow.");
-    } else if (r.kind === "fixed_ended") {
-      add("settings", "Fixed price has ended", r.tariff + " ended on " + dayText(r.date) + ". Enter the new rates.");
-    } else add("settings", "Published prices not coming in", reminderText(r));
-  }
-  if (ovSupply?.supply_kw && ovSupply.highest_percent >= 90) {
-    add("devices#headroom-heading", "Grid import reached " + ovSupply.highest_import_kw.toFixed(1) + " kW",
-        ovSupply.highest_percent + "% of what your supply can carry.");
-  }
-  const night = ovNight?.has_data ? ovNight.summary : null;
-  if (night && night.short_days > night.days / 5 && night.extra_cost_gbp >= 1) {
-    add("devices#overnight-heading", "Battery ran out early on " + night.short_days + " of " + night.days + " days",
-        "Buying the rest at a dearer rate cost " + money(night.extra_cost_gbp) + " more.");
-  }
-  // Only for someone who checks their bills: a nudge once one is due.
-  const lastBill = (ovBills?.bills ?? []).map(b => b.last_day).sort().at(-1);
-  if (lastBill && Date.now() - new Date(lastBill + "T00:00") > 45 * 24 * 3600 * 1000) {
-    add("money#bills-heading", "No bill checked since " + dayText(lastBill), "Add the latest to compare it with these costs.");
-  }
-  ov("looks-list").replaceChildren(...(found.length ? found.slice(0, 4).map(item => {
-    const link = Object.assign(document.createElement("a"), { href: item.href });
-    link.append(Object.assign(document.createElement("strong"), { textContent: item.heading }), item.text);
-    return link;
-  }) : [Object.assign(document.createElement("p"), { textContent: "Nothing needs your attention." })]));
-}
-async function refreshOvLooks() {
-  const ask = path => getJson(path).catch(() => null);
-  const [night, supply, listed] = await Promise.all([ask("api/overnight"), ask("api/headroom"), ask("api/bills")]);
-  ovNight = night ?? ovNight;
-  ovSupply = supply ?? ovSupply;
-  ovBills = listed ?? ovBills;
-  ovLooksAsked = true;
-  drawLooks();
+// The same twelve months as the net cost beside it, this one included, so it doesn't start
+// again from nothing every January.
+async function refreshOvUsed() {
+  const data = await getJson("api/devices").catch(() => null);
+  if (!data) return;
+  ov("used").hidden = !data.has_data;
+  if (!data.has_data) return;
+  const months = data.months.slice(-12);
+  const sum = key => months.reduce((all, m) => all + (m[key] ?? 0), 0);
+  const parts = [["rest", "House", true], ["ev_charger", "Car", data.ev_charger],
+                 ["heat_pump", data.smart_load_label || "Heat pump", data.heat_pump]]
+    .filter(([, , fitted]) => fitted).map(([key, name]) => ({ key, name, kwh: sum(key + "_kwh"), gbp: sum(key + "_gbp") }));
+  const total = parts.reduce((all, part) => all + part.kwh, 0);
+  const whole = kwh => Math.round(kwh).toLocaleString();
+  ov("used-title").textContent = months.length === 12 ? "Used in the last 12 months" : "Used since " + dayText(data.from);
+  ov("used-total").textContent = whole(total);
+  ov("used-bars").replaceChildren(...parts.map(({ key, name, kwh, gbp }) => {
+    const share = total ? Math.round(kwh / total * 100) : 0;
+    return deviceBar(name, DEVICE_COLOURS[key], whole(kwh) + " kWh", share, share + "%, cost " + money(gbp));
+  }));
 }
 
 // --- Keeping it up to date ------------------------------------------------------------------
@@ -460,7 +438,7 @@ async function refreshOvLooks() {
 // panels here change slowly. Each is drawn as it arrives, so one that is slow holds up nothing.
 function overviewStart(every) {
   const MINUTE = 60 * 1000;
-  const slow = () => { refreshRates(); refreshOvYear(); refreshOvHeat(); refreshOvPayback(); refreshOvLooks(); };
+  const slow = () => { refreshRates(); refreshOvYear(); refreshOvHeat(); refreshOvPayback(); refreshOvUsed(); };
   refreshStrip();
   refreshOvMonth();
   slow();

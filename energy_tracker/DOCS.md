@@ -37,10 +37,12 @@ settings, so a change on one (new rates under Settings, say) shows on the others
   shows the month before, as only days that are over count.
 - **The last 12 months**: each month's net cost. Green, below the line, earned more than it cost.
 - **Solar and battery payback**: from Return on investment.
-- **Worth a look**: a fixed price ending, published prices not coming in, grid import above
-  90% of your supply (once your main fuse is entered under Supply headroom), a battery that
-  ran out early on more than one day in five, and, if you check your bills here, no bill
-  entered for 45 days. Otherwise it says nothing needs your attention.
+- **Used in the last 12 months**: the electricity used by the house, the car and the heat pump,
+  with each one's share and cost. The same twelve months as the net cost beside it, this one
+  included. Running costs by device, on the Devices page, has every month and calendar year.
+
+A notice appears at the top when a fixed price is about to end or published prices are not
+coming in, as on the other pages.
 
 Choose a panel's heading to open the page with its detail. Panels for equipment you don't have
 are left out.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.62.1
+
+- **Overview: a year's electricity by device.** What the house, the car and the heat pump used
+  over the last 12 months, with each one's share and cost, in place of **Worth a look**.
+- The notice about a fixed price ending, or published prices not coming in, is back at the top
+  of the first page, as it is on the others.
+
+How to check this release: the Overview's last panel should show the total kWh with three bars.
+
 ## 0.62.0
 
 - **A front page.** The app now opens on **Overview**: what today has cost, what is running the
