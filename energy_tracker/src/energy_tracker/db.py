@@ -386,6 +386,18 @@ class Database:
                 )
         return [_when(minute * 60) for minute in sorted(minutes)]
 
+    def replace_hours(
+        self, metric: str, hours: Iterable[datetime], rows: list[tuple[datetime, float]]
+    ) -> int:
+        """Put more detailed readings in place of those stored in these hours. Returns how
+        many were stored."""
+        with closing(self._connect()) as conn, conn:
+            conn.executemany(
+                "DELETE FROM readings WHERE metric = ? AND time >= ? AND time < ?",
+                [(metric, _seconds(h), _seconds(h) + 3600) for h in hours],
+            )
+        return self.insert_readings((when, metric, value) for when, value in rows)
+
     def thin(self, metrics: list[str], older_than: datetime, keep_every_seconds: int = 300) -> int:
         """Keep only the last reading in each 5 minutes for readings older than `older_than`.
 

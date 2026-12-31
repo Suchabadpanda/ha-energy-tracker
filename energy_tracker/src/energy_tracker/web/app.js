@@ -1842,7 +1842,7 @@ comfortForm?.addEventListener("submit", async event => {
   } catch (err) { document.getElementById("comfort-message").textContent = err.message; }
 });
 
-// --- Drift watch, "Did that change help?" and rooms that lose heat ---------------------------
+// --- Drift watch, and rooms that lose heat ---------------------------------------------------
 
 const tableCell = (text, className = "num") => Object.assign(document.createElement("td"), { textContent: text, className });
 const figure = (value, unit, digits) => value === null || value === undefined ? "–"
@@ -1890,76 +1890,6 @@ async function refreshDrift() {
   catch (err) { document.getElementById("drift-summary").textContent = "Could not work it out (" + err.message + ")."; }
 }
 
-const changeForm = document.getElementById("change-form");
-let changeNotesFilled = false;
-async function fillChangeNotes() {
-  if (changeNotesFilled) return;
-  changeNotesFilled = true;
-  const { notes } = await getJson("api/notes").catch(() => ({ notes: [] }));
-  const option = (value, text) => Object.assign(document.createElement("option"), { value, textContent: text });
-  changeForm.elements.note.replaceChildren(option("", notes.length ? "Choose a note, or enter a day" : "Enter a day (or add notes under Settings)"),
-    ...notes.map(n => option(n.day, dayLabel(n.day) + ": " + n.text)));
-  try {
-    const kept = localStorage.getItem("change-day");
-    if (kept) changeForm.elements.day.value = kept;
-    if (notes.some(n => n.day === kept)) changeForm.elements.note.value = kept;
-  } catch { /* nothing kept */ }
-}
-const CHANGE_WORDS = { better: "Better", worse: "Worse", same: "No clear change", changed: "Changed" };
-function renderChange(data) {
-  const summary = document.getElementById("change-summary");
-  const table = document.getElementById("change-table");
-  const hint = document.getElementById("change-hint");
-  table.hidden = !data.has_data;
-  hint.textContent = "";
-  if (!data.has_data) {
-    summary.textContent = data.days_wanted && data.before
-      ? "Too soon: " + data.days_wanted + " more whole " + (data.days_wanted === 1 ? "day" : "days") + " needed after the change. Two weeks give a much firmer answer."
-      : "There are not enough days of heat pump readings around " + dayLabel(data.day) + " to compare.";
-    return;
-  }
-  summary.textContent = data.summary;
-  const text = (value, r) => r.key === "heat_pump_gbp" ? money(value) : figure(value, r.unit, r.digits);
-  document.getElementById("change-rows").replaceChildren(...data.rows.map(r => {
-    const tr = document.createElement("tr");
-    const moved = r.key === "heat_pump_gbp" ? (r.change > 0 ? "+" : "") + money(r.change) : signedFigure(r.change, r.unit, r.digits);
-    const change = tableCell(moved);
-    change.title = "Days like these differ by up to " + text(r.margin, r) + " by chance";
-    tr.append(tableCell(r.name + (r.key === "heat_pump_gbp" ? " a day" : ""), ""), tableCell(text(r.before, r)), tableCell(text(r.expected, r)),
-      tableCell(text(r.after, r)), change,
-      tableCell(CHANGE_WORDS[r.verdict], { better: "better", worse: "worse" }[r.verdict] ?? ""));
-    return tr;
-  }));
-  const others = data.notes.filter(n => n.day !== data.day);
-  const same = data.notes.filter(n => n.day === data.day);
-  hint.textContent = data.before.days + " days before (" + data.before.temperature + " °C outside on average) against " +
-    data.after.days + " after (" + data.after.temperature + " °C). " +
-    (others.length || same.length > 1 ? "Also noted in these days, and could be the reason instead: " + notesText(same.length > 1 ? data.notes : others) + ". " : "") +
-    (data.cop_not_measured_before ? "The COPs are left out: the heat meter did not cover enough of the days before, and a measured COP cannot be set against an estimated one. " : "") +
-    "\"Before, in the later weather\" is what the days before would have averaged had it been as cold as the days after. The day of the change itself is left out.";
-}
-async function refreshChange() {
-  if (!onPage("change-form") || !sectionOpen("change-heading")) return;
-  await fillChangeNotes();
-  const day = changeForm.elements.day.value;
-  if (!day) {
-    document.getElementById("change-summary").textContent = "Choose something you changed about the heating, and the days before it are set against the days after, in the same weather.";
-    document.getElementById("change-table").hidden = true;
-    return;
-  }
-  try { renderChange(await getJson("api/change?day=" + day + "&days=" + document.getElementById("change-days").value)); }
-  catch (err) { document.getElementById("change-summary").textContent = "Could not work it out (" + err.message + ")."; }
-}
-changeForm?.addEventListener("submit", event => event.preventDefault());
-changeForm?.addEventListener("change", event => {
-  const { note, day } = changeForm.elements;
-  if (event.target === note && note.value) day.value = note.value;
-  if (event.target === day) note.value = [...note.options].some(o => o.value === day.value) ? day.value : "";
-  try { localStorage.setItem("change-day", day.value); } catch { /* not kept */ }
-  refreshChange();
-});
-document.getElementById("change-days")?.addEventListener("change", refreshChange);
-
 function renderLeaks(data) {
   const summary = document.getElementById("leaks-summary");
   const table = document.getElementById("leaks-table");
@@ -1996,11 +1926,12 @@ function renderLeaks(data) {
       track.append(fill);
       bar.append(track);
     }
-    const rate = tableCell(r.ready ? r.rate.toFixed(2) + " °C an hour" : "–");
+    const rate = tableCell(r.ready ? r.rate.toFixed(2) + " °C an hour" : "Not enough yet");
     if (r.ready) rate.title = "Give or take " + r.margin.toFixed(2);
     tr.append(tableCell(r.name, ""), rate, bar, tableCell(r.times === null ? "–" : r.times.toFixed(1) + "×"),
       tableCell(!r.behind ? "–" : !r.behind.sure ? "keeps up" : (r.behind.per_10 > 0 ? "+" : "") + figure(r.behind.per_10, "°C", 1)),
-      tableCell(r.hours.toFixed(0) + " h, " + r.pauses + " pauses"));
+      tableCell(r.ready ? r.hours.toFixed(0) + " h, " + r.pauses + " pauses" : r.hours < data.needs_hours
+        ? r.hours.toFixed(1) + " of " + data.needs_hours + " h so far" : r.pauses + " of " + data.needs_pauses + " pauses so far"));
     return tr;
   }));
   hint.textContent = "From the last " + data.days + " nights, 22:00 to 07:00, whenever the heat pump was heating the hot water or resting for 45 minutes or more. " +
@@ -4717,7 +4648,6 @@ function refreshEverything() {
   refreshOvernight();
   refreshComfort();
   refreshDrift();
-  refreshChange();
   refreshLeaks();
   refreshMonth();
 }
@@ -4841,7 +4771,7 @@ const SECTION_LOADERS = {
   "averages-heading": () => refreshAverages(), "upgrade-heading": () => refreshUpgrade(),
   "headroom-heading": () => refreshHeadroom(), "overnight-heading": () => refreshOvernight(),
   "comfort-heading": () => refreshComfort(), "drift-heading": () => refreshDrift(),
-  "change-heading": () => refreshChange(), "leaks-heading": () => refreshLeaks(),
+  "leaks-heading": () => refreshLeaks(),
 };
 function setFolded(h2, fold) {
   const wasFolded = h2.getAttribute("aria-expanded") === "false";
@@ -4953,7 +4883,7 @@ const PAGES = [
   ["overview", "Overview", "./", "How everything stands, at a glance"],
   ["today", "Today", "today", "Live figures, today's cost and energy, power charts"],
   ["history", "History", "history", "Past days to years, each month's cost, reports, averages, performance, upgrades"],
-  ["devices", "Devices", "devices", "Running costs by device, drift watch, the heat pump, heating changes, room comfort, supply headroom, overnight charge"],
+  ["devices", "Devices", "devices", "Running costs by device, drift watch, the heat pump, room comfort and heat loss, supply headroom, overnight charge"],
   ["money", "Money", "money", "Return on investment, income, bills, other tariffs"],
   ["settings", "Settings", "settings", "Tariff rates, notes, backup, older history"],
 ];
@@ -5070,8 +5000,6 @@ async function start() {
   every(15 * MINUTE, refreshComfort);
   refreshDrift();
   every(60 * MINUTE, refreshDrift);
-  refreshChange();
-  every(60 * MINUTE, refreshChange);
   refreshLeaks();
   every(60 * MINUTE, refreshLeaks);
   refreshHeadroom();

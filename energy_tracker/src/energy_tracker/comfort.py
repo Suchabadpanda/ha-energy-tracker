@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .weather import celsius
+from .heatpump import fill_in
+from .weather import celsius, recent_changes
 
 TEMPERATURE = "room_temperature:"  # + entity id
 HUMIDITY = "room_humidity:"
@@ -149,6 +150,46 @@ def value_of(state: dict | None, kind: str) -> float | None:
     unit = state.get("attributes", {}).get("unit_of_measurement")
     reading = state.get("state")
     return celsius(reading, unit) if kind == "temperature" else percent(reading, unit)
+
+
+# --- Detail for the days before a room was added -----------------------------------------------
+
+DETAIL_DAYS = 10  # what Home Assistant's recorder keeps by default
+SPARSE = 6  # readings in an hour: fewer, and only its average was brought in
+
+
+def bring_detail(db, client, room: Room, now: datetime) -> int:
+    """The readings Home Assistant still has, minutes apart, for a room chosen recently.
+
+    A sensor's history is brought in as hourly averages, as those go back years. They are
+    plenty for comfort, but how fast a room cools shows in minutes (see leaks.py), so for the
+    last ten days they are replaced with the readings themselves. Done once for each sensor.
+    """
+    done = f"room_detail:{room.temperature}"
+    if db.get_setting(done):
+        return 0
+    metric = TEMPERATURE + room.temperature
+    current = now.replace(minute=0, second=0, microsecond=0)
+    start = current - timedelta(days=DETAIL_DAYS)  # on the hour: part of one would look sparse
+    held: dict[datetime, int] = {}
+    for minute in db.minutes_with_readings([metric], start):
+        hour = minute.replace(minute=0)
+        held[hour] = held.get(hour, 0) + 1
+    added = 0
+    if any(count < SPARSE for hour, count in held.items() if hour < current):
+        changes = recent_changes(client, room.temperature, start, now)
+        by_hour: dict[datetime, list] = {}
+        for when, value in fill_in(changes, now):
+            hour = when.replace(minute=0, second=0, microsecond=0)
+            by_hour.setdefault(hour, []).append((when, value))
+        better = {
+            hour: rows
+            for hour, rows in by_hour.items()
+            if hour < current and len(rows) >= SPARSE > held.get(hour, 0)
+        }
+        added = db.replace_hours(metric, better, [row for rows in better.values() for row in rows])
+    db.set_setting(done, now.isoformat())
+    return added
 
 
 # --- Working the figures out ------------------------------------------------------------------

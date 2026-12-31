@@ -225,6 +225,14 @@ def run(
                                 log.info("Brought in %d earlier readings of %s", found, entity)
                         except (httpx.HTTPError, sqlite3.Error, ValueError, OSError) as exc:
                             log.info("Could not bring in earlier readings of %s: %s", entity, exc)
+                        if humid or not settings.backfill_days:
+                            continue
+                        try:  # in detail, for how fast the room cools
+                            found = comfort.bring_detail(db, client, room, now)
+                            if found:
+                                log.info("Brought in %d detailed readings of %s", found, entity)
+                        except (httpx.HTTPError, sqlite3.Error, ValueError, OSError) as exc:
+                            log.info("Could not bring in detailed readings of %s: %s", entity, exc)
                 note_home(db, states)
                 if rows:
                     db.insert_readings(rows)

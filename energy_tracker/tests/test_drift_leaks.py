@@ -1,13 +1,14 @@
-"""Did that change help?, the drift watch, and the rooms that lose heat fastest."""
+"""The drift watch, and the rooms that lose heat fastest."""
 
 import random
 from datetime import UTC, date, datetime, timedelta
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from house import LONDON, ROOMS, build, days_ago
 
-from energy_tracker import api, change, drift, effect, heatdays, leaks
+from energy_tracker import api, comfort, drift, effect, heatdays, leaks
 from energy_tracker.config import load_metrics
 from energy_tracker.normalise import normalise
 
@@ -62,71 +63,19 @@ def test_a_measured_cop_is_never_set_against_a_modelled_one():
     assert not was and len(first) == len(second) == 10
 
 
-def test_starts_leave_out_the_car_and_days_with_gaps():
+def test_the_heat_pump_is_not_seen_while_the_car_charges_on_its_circuit():
     start = datetime(2026, 12, 1, tzinfo=UTC)
-    step = timedelta(minutes=5)
-    # Two days: ten minutes on, twenty off
-    circuit = [(start + n * step, 1.2 if n % 6 < 2 else 0.05) for n in range(576)]
-    assert heatdays.starts(circuit, LONDON)[date(2026, 12, 2)] == 48
-    ev = [(t, 7.0 if 24 <= n < 48 else 0.0) for n, (t, _) in enumerate(circuit)]
-    shared = heatdays.circuit_known(
-        [(t, v + e) for (t, v), (_, e) in zip(circuit, ev, strict=True)], ev, True
-    )
-    assert all(shared[n][1] is None for n in range(24, 48))
-    assert heatdays.starts(shared, LONDON)[date(2026, 12, 1)] == 43  # not made up while charging
-    assert date(2026, 12, 1) not in heatdays.starts(circuit[200:], LONDON)
-
-
-# --- Did that change help? ----------------------------------------------------------------------
-
-
-def test_a_change_that_saved_is_said_so():
-    build(changed=days_ago(15), factor=0.75)
-    client.post("/api/notes", json={"day": str(days_ago(15)), "text": "Pump to speed I"})
-    client.post("/api/notes", json={"day": str(days_ago(12)), "text": "Hot water earlier"})
-    found = client.get(f"/api/change?day={days_ago(15)}&days=14").json()
-    assert found["has_data"] and found["before"]["days"] == found["after"]["days"] == 14
-    rows = {row["key"]: row for row in found["rows"]}
-    assert rows["heating_kwh"]["verdict"] == "better"
-    assert rows["heating_kwh"]["percent"] == pytest.approx(-25, abs=7)
-    assert rows["hot_water_kwh"]["verdict"] == "same"
-    assert {"house_c", "starts", "heat_pump_gbp"} <= set(rows)
-    assert "less" in found["summary"]
-    assert {note["text"] for note in found["notes"]} == {"Pump to speed I", "Hot water earlier"}
-    # A note added later shows at once
-    client.post("/api/notes", json={"day": str(days_ago(10)), "text": "Away"})
-    again = client.get(f"/api/change?day={days_ago(15)}&days=14").json()
-    assert len(again["notes"]) == 3
-
-
-def test_a_change_that_did_nothing_is_too_close_to_call():
-    build()
-    found = client.get(f"/api/change?day={days_ago(15)}&days=14").json()
-    rows = {row["key"]: row for row in found["rows"]}
-    assert rows["heat_pump_kwh"]["verdict"] == "same"
-    assert found["summary"].startswith("Too close to call")
-
-
-def test_a_change_too_recent_says_how_many_days_to_wait():
-    build(days=20)
-    found = client.get(f"/api/change?day={days_ago(2)}&days=14").json()
-    assert not found["has_data"] and found["days_wanted"] == 3
-    assert not client.get("/api/change?day=2020-01-01&days=7").json()["has_data"]
-    assert client.get("/api/change?day=nonsense").status_code == 422
-
-
-def test_a_cooler_house_is_not_given_the_credit_for():
-    rows = {
-        day: {
-            "temperature": 6.0 + day.day % 3,
-            "degree_days": 9.5 - day.day % 3,
-            "heat_pump_kwh": (12.0 if day < date(2026, 12, 10) else 9.0) + day.day % 2 * 0.2,
-            "house_c": (21.5 if day < date(2026, 12, 10) else 20.5) + day.day % 2 * 0.1,
-        }
-        for day in (date(2026, 11, 26) + timedelta(days=n) for n in range(29))
-    }
-    found = change.compare(rows, date(2026, 12, 10), date(2026, 12, 25), 14)
-    assert "saves electricity by itself" in found["summary"]
+    times = [start + n * timedelta(minutes=5) for n in range(6)]
+    ev = [(t, 7.0 if 2 <= n < 4 else 0.01) for n, t in enumerate(times)]
+    known = heatdays.circuit_known([(t, 1.2 + v) for t, v in ev], ev, True)
+    assert [None if v is None else round(v, 2) for _, v in known] == [
+        1.2,
+        1.2,
+        None,
+        None,
+        1.2,
+        1.2,
+    ]
 
 
 # --- Drift watch --------------------------------------------------------------------------------
@@ -229,6 +178,62 @@ def test_pauses_are_at_night_long_enough_and_include_hot_water():
     assert leaks.pauses(power, water, 0.3, LONDON) == [  # not the afternoon's, nor the short one
         (start + timedelta(hours=14), start + timedelta(hours=15, minutes=15))
     ]
+
+
+class HomeAssistant:
+    """Its history of one sensor: only the changes, as it records them."""
+
+    def __init__(self, readings):
+        self.asked = 0
+        self.states = []
+        for when, value in readings:
+            if not self.states or self.states[-1]["state"] != str(value):
+                self.states.append({"state": str(value), "last_updated": when.isoformat()})
+        for state in self.states:
+            state["attributes"] = {"unit_of_measurement": "°C"}
+
+    def get(self, _url, params, timeout):
+        self.asked += 1
+        return httpx.Response(200, json=[self.states], request=httpx.Request("GET", "http://ha"))
+
+
+def test_a_room_chosen_today_gets_its_last_ten_days_in_detail():
+    """The 1F landing: its sensor was chosen again, so all that was held of it before then was
+    hourly averages, and every night was left out."""
+    build(days=30)
+    db = api.database()
+    now = datetime.now(UTC)
+    metric = "room_temperature:sensor.office"
+    since = now - timedelta(days=60)
+    detail = db.last_in_buckets([metric], since, now, 60)[metric]
+    hourly = db.series([metric], since, 3600)[metric]
+    db.delete_before([metric], now + timedelta(days=1))
+    db.insert_readings((t, metric, v) for t, v in hourly)
+    api.clear_caches()
+    office = next(r for r in client.get("/api/leaks").json()["rooms"] if r["name"] == "Office")
+    assert not office["ready"] and office["hours"] == 0
+
+    ha = HomeAssistant([(t, v) for t, v in detail if t > now - timedelta(days=10)])
+    room = comfort.Room("sensor.office", "Office", "sensor.office")
+    assert comfort.bring_detail(db, ha, room, now) > 2000
+    api.clear_caches()
+    office = next(r for r in client.get("/api/leaks").json()["rooms"] if r["name"] == "Office")
+    assert office["ready"] and office["hours"] >= leaks.MIN_HOURS
+    assert office["rate"] == pytest.approx(ROOMS["office"] * leaks.STANDARD_C, rel=0.15)
+    # The hourly averages before those ten days are still there, and it is only done once
+    first = db.first_time(metric)
+    assert first < now - timedelta(days=25)
+    assert comfort.bring_detail(db, ha, room, now) == 0 and ha.asked == 1
+
+
+@pytest.mark.parametrize("minute", [0, 12, 45, 59])
+def test_a_room_already_read_in_detail_is_left_alone(minute):
+    build(days=12)
+    ha = HomeAssistant([])
+    room = comfort.Room("sensor.office", "Office", "sensor.office")
+    now = datetime.now(UTC).replace(minute=minute) - timedelta(hours=1)
+    assert comfort.bring_detail(api.database(), ha, room, now) == 0
+    assert ha.asked == 0
 
 
 # --- The water pressure -------------------------------------------------------------------------

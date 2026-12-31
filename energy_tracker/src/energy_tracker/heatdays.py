@@ -1,10 +1,10 @@
-"""Each day's figures for the heat pump and the rooms, for setting one stretch of days against
-another ("Did that change help?" and the drift watch).
+"""Each day's figures for the heat pump and the rooms, for the drift watch to set one stretch of
+days against another.
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from .heating import BASE_C
@@ -35,28 +35,6 @@ def circuit_known(
     return out
 
 
-def starts(power: list[tuple[datetime, float | None]], zone: ZoneInfo) -> dict[date, int]:
-    """How many times the heat pump started on each day with enough readings."""
-    count: dict[date, int] = {}
-    seen: dict[date, int] = {}
-    running: bool | None = None
-    previous: datetime | None = None
-    for when, value in power:
-        if previous and when - previous > timedelta(seconds=BUCKET * 3):
-            running = None  # a gap: it may have started or stopped in it
-        previous = when
-        day = when.astimezone(zone).date()
-        seen[day] = seen.get(day, 0) + 1
-        if value is None:
-            continue
-        on = value > RUNNING_KW
-        if on and running is False:
-            count[day] = count.get(day, 0) + 1
-        running = on
-    need = DAY_COVER * 86400 / BUCKET
-    return {day: count.get(day, 0) for day, n in seen.items() if n >= need}
-
-
 def always_on(
     load: list[tuple[datetime, float]], circuit: list, ev: list, shared: bool, zone: ZoneInfo
 ) -> dict[date, float]:
@@ -82,7 +60,6 @@ def always_on(
 def gather(
     heating: dict,
     comfort: dict,
-    device_days: dict[date, dict],
     more: dict[str, dict[date, float]],
 ) -> dict[date, dict]:
     """One row of figures a day, from what the app has already worked out.
@@ -112,13 +89,9 @@ def gather(
         row = days.get(_date(item["name"]))
         if row is None:
             continue
-        row["house_c"], row["spread_c"] = item["house_average"], item["spread"]
         for key, room in item["rooms"].items():
             if room:
                 row[f"room:{key}"] = room["average"]
-    for day, item in device_days.items():
-        if day in days and "heat_pump_gbp" in item:
-            days[day]["heat_pump_gbp"] = item["heat_pump_gbp"]
     for name, values in more.items():
         for day, value in values.items():
             if day in days:

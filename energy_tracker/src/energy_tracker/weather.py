@@ -120,6 +120,14 @@ def recent_history(
     client: httpx.Client, entity: str, start: datetime, end: datetime, humidity: bool = False
 ) -> list[tuple[datetime, float]]:
     """Temperatures in Home Assistant's recent history (about ten days, by default)."""
+    changes = recent_changes(client, entity, start, end, humidity)
+    return [(when, value) for when, value in changes if value is not None]
+
+
+def recent_changes(
+    client: httpx.Client, entity: str, start: datetime, end: datetime, humidity: bool = False
+) -> list[tuple[datetime, float | None]]:
+    """The same, with None from when the sensor stopped reading."""
     response = client.get(
         f"/api/history/period/{start.astimezone(UTC):%Y-%m-%dT%H:%M:%S}+00:00",
         params={"end_time": end.astimezone(UTC).isoformat(), "filter_entity_id": entity},
@@ -133,7 +141,7 @@ def recent_history(
                 percent(state.get("state")) if humidity else reading({**state, "entity_id": entity})
             )
             when = state.get("last_updated") or state.get("last_changed")
-            if value is not None and when:
+            if when:
                 found.append((datetime.fromisoformat(when).astimezone(UTC), value))
     return found
 

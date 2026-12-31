@@ -14,7 +14,7 @@ Overview is the general picture; the others are for looking further into somethi
 | **Overview** | How everything stands at a glance (see below) |
 | **Today** | Right now, Cost today, Cost by device, Energy today, the power charts |
 | **History** | History, the month's cost, Monthly summary, Yearly report, Costs by year, Averages, Performance, Before and after an upgrade |
-| **Devices** | Running costs by device, Drift watch, Did that change help?, Rooms that lose heat, Heat pump and the weather (with the estimated SCOP and heat generated), Room comfort and balance, Supply headroom, Overnight charge |
+| **Devices** | Running costs by device, Drift watch, Rooms that lose heat, Heat pump and the weather (with the estimated SCOP and heat generated), Room comfort and balance, Supply headroom, Overnight charge |
 | **Money** | Return on investment, Extra income, Bill check, Compare tariffs, Tariff switch planner |
 | **Settings** | Tariff rates, Notes, Backup and restore, Older history |
 
@@ -568,23 +568,6 @@ give (at the 99% level, as there are a dozen checks looked at every day):
 It cannot tell a fault from something you did on purpose, so your notes from those weeks are
 shown with it. A figure needs 10 of the 28 days and 5 of the 7. The first figures of each day
 come after midnight.
-
-## Did that change help?
-
-Choose a note, or enter the day you changed something about the heating. The 7, 14 or 28 days
-before it are set against the days after, **in the same weather**: each figure is fitted against
-how cold its day was, and what the cold does not explain is the change.
-
-- **Before, in the later weather** is what the days before would have averaged had it been as
-  cold as the days after. That is the figure to compare **After** with.
-- **No clear change** means days like these differ by that much by chance. Point at a change for
-  how much that is. More days make it firmer.
-- The day of the change is left out, and at least 4 whole days are needed on each side.
-- Other notes from those days are listed: with two changes close together, nothing here can say
-  which of them did it.
-- If the house was cooler afterwards, that saves electricity by itself, and it says so.
-- COPs are left out where a heat meter covers only one side: a measured COP cannot be set
-  against an estimated one.
 
 ## Rooms that lose heat
 

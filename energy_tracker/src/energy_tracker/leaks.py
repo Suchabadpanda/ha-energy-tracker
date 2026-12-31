@@ -208,6 +208,7 @@ def rank(
         "average": round(average, 2) if average is not None else None,
         "standard_c": STANDARD_C,
         "needs_hours": MIN_HOURS,
+        "needs_pauses": MIN_PAUSES,
         "pauses": len(stops),
         "days": LOOK_BACK.days,
     }

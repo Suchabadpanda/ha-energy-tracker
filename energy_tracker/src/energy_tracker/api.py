@@ -33,7 +33,6 @@ from . import (
     averages,
     billcheck,
     billreader,
-    change,
     collector,
     comfort,
     db,
@@ -157,7 +156,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.63.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.63.1", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -2329,7 +2328,7 @@ def heat_pump_and_weather() -> dict:
     return result
 
 
-# --- Did that change help?, the drift watch, and rooms that lose heat ---------------------------
+# --- The drift watch, and rooms that lose heat ---------------------------------------------------
 
 
 def heat_days(first: date) -> dict[date, dict]:
@@ -2343,16 +2342,12 @@ def heat_days(first: date) -> dict[date, dict]:
     more = {
         "always_on_kw": heatdays.always_on(power[load], power[circuit], power[ev], shared, zone),
     }
-    if power[circuit]:
-        known = heatdays.circuit_known(power[circuit], power[ev], shared)
-        more["starts"] = heatdays.starts(known, zone)
     pressure = database().series([WATER_PRESSURE], begin, 3600)[WATER_PRESSURE]
     more["pressure_bar"] = heatdays.daily_highest(pressure, zone)
     rooms = room_comfort("all")
     return heatdays.gather(
         heat_pump_and_weather(),
         rooms if rooms["has_data"] else {},
-        device_days().get("days", {}),
         more,
     )
 
@@ -2364,27 +2359,6 @@ def notes_between(first: date, last: date) -> list[dict]:
         for note in database().note_rows()
         if first <= date.fromisoformat(str(note["day"])) <= last
     ]
-
-
-@until_midnight
-def change_found(day: date, length: int) -> dict:
-    today_local = datetime.now(UTC).astimezone(local_timezone()).date()
-    return change.compare(heat_days(day - timedelta(days=length)), day, today_local, length)
-
-
-@app.get("/api/change")
-def change_comparison(day: date, days: Annotated[str, Query(pattern="^(7|14|28)$")] = "14") -> dict:
-    """The days before a change to the heating against those after it, in the same weather."""
-    length = change.LENGTHS[days]
-    found = change_found(day, length)
-    around = timedelta(days=length)
-    # Anything else noted in those days could be the reason instead. Read afresh each time:
-    # saving a note changes no figures, so it does not clear those that are kept.
-    return {
-        "has_data": bool(found["rows"]),
-        **found,
-        "notes": notes_between(day - around, day + around),
-    }
 
 
 def battery_drift(today_local: date) -> tuple[float, float, float] | None:

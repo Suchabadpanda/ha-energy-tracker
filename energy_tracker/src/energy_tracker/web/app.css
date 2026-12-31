@@ -375,10 +375,8 @@ td.verdict-right { color: var(--good); }
   #ov-strip .band b { display: none; }   /* just the price: the words don't fit */
 }
 #ov-strip .band b { font-weight: inherit; }
-/* Findings: the drift watch and "Did that change help?" */
+/* What the drift watch found */
 .findings { margin: 10px 0 14px; padding: 0; list-style: none; display: grid; gap: 8px; }
 .findings:empty { display: none; }
 .findings li { border-left: 3px solid var(--warn); padding: 2px 0 2px 12px; }
-.finding { margin: 14px 0; max-width: 75ch; }
-#change-form select { max-width: 100%; }
-#drift-rows td:last-child, #change-rows td:last-child { white-space: nowrap; }
+#drift-rows td:last-child { white-space: nowrap; }

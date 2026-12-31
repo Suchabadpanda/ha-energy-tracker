@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.63.1
+
+- **Rooms that lose heat: a room chosen recently is no longer left blank.** A sensor's earlier
+  readings were brought in as hourly averages, too coarse to see a room cool while the radiators
+  are off, so its nights before that were left out. The last ten days are now brought in from Home
+  Assistant in detail, once for each room that needs it. A room still short of readings says how
+  many hours it has so far.
+- **Did that change help? has been removed.**
+
+How to check this release: open Devices, Rooms that lose heat, a few minutes after updating.
+Every room should have figures, or say how much of what it needs it has.
+
 ## 0.63.0
 
 Three new sections on the Devices page, all allowing for the weather:
