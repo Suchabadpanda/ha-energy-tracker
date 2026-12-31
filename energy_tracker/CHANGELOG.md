@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.60.0
+
+- **A new half-hour price no longer empties every worked-out figure.** With a Home Assistant
+  price sensor followed (`import_rate_entity`), each half hour's price made the app forget all
+  the figures it keeps in memory. About every 30 minutes today's heat pump COP went blank, and
+  every figure for the pages in use was worked out from scratch. 0.58.0 stopped this for the days
+  kept in the database, but not for the figures in memory. Now today's price only brings up to
+  date the figures that include today. A price that changes for a day already over still works
+  everything out again.
+- **The whole-day figures are no longer pushed out during the day.** Today's COP is kept under a
+  new name every five minutes, and with 200 places the oldest figures were dropped first: by late
+  afternoon that was the heat pump's own whole-day figures. The one longest unused goes now.
+- Small leftovers removed (unused helpers and constants). No figures change: every page's
+  answers were compared with 0.59.0 on the same database.
+
+How to check this release: leave the Panda Dashboard's Home page open over an hour or half hour.
+Today's COP should stay on the card throughout.
+
 ## 0.59.0
 
 - **The heat pump's figures are much quicker to work out.** Splitting its use between

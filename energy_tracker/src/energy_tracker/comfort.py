@@ -25,7 +25,6 @@ from .weather import celsius
 TEMPERATURE = "room_temperature:"  # + entity id
 HUMIDITY = "room_humidity:"
 HUMID_PERCENT = 60  # above this, damp and mould become likely
-DRY_PERCENT = 40
 DEFAULT_TARGET = 21.0
 DEFAULT_BAND = 1.0
 DEFAULT_HOURS = ("07:00", "22:00")

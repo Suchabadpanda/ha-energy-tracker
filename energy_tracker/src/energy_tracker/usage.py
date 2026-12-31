@@ -113,18 +113,6 @@ class Counter:
         return missing
 
 
-def counter_at(samples: list[Sample], when: datetime) -> float | None:
-    return Counter(samples).at(when)
-
-
-def energy_between(samples: list[Sample], start: datetime, end: datetime) -> float | None:
-    return Counter(samples).between(start, end)
-
-
-def uncovered(samples: list[Sample], start: datetime, end: datetime) -> timedelta:
-    return Counter(samples).uncovered(start, end)
-
-
 def half_hour_slots(start: datetime, end: datetime) -> tuple[tuple[datetime, datetime], ...]:
     """Split a period into pieces that each sit inside one half-hour settlement slot."""
     # Many figures walk the same year of slots: work each period out once.

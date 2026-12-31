@@ -25,7 +25,8 @@ def _client(history: list[tuple[datetime, float]], slots: list[tuple[datetime, d
             )
         if path == f"/api/states/{SCHEDULE}":
             schedule = [{"start": a.isoformat(), "end": b.isoformat()} for a, b in slots]
-            return httpx.Response(200, json={"state": "Active", "attributes": {"schedule": schedule}})
+            attributes = {"schedule": schedule}
+            return httpx.Response(200, json={"state": "Active", "attributes": attributes})
         if path == f"/api/states/{SLOT_RATE}":
             return httpx.Response(200, json={"state": "0.065", "attributes": {}})
         return httpx.Response(404)
@@ -39,7 +40,7 @@ def _at(hour: int, minute: int = 0, day: int = 4) -> datetime:
 
 def test_half_hours_follow_the_sensor_including_a_mid_evening_slot(tmp_path):
     db = Database(tmp_path / "e.db")
-    history = [(_at(20), 0.3447), (_at(21, 30, ), 0.065), (_at(22, 0, ), 0.3447)]
+    history = [(_at(20), 0.3447), (_at(21, 30), 0.065), (_at(22), 0.3447)]
     with _client(history, []) as client:
         ha_prices.refresh(db, client, ENTITY, NOW, _at(20), SCHEDULE, SLOT_RATE)
     held = db.slot_prices(ha_prices.source_for(ENTITY))

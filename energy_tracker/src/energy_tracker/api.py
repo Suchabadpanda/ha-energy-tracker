@@ -139,7 +139,7 @@ async def lifespan(_: FastAPI):
     threading.Thread(target=keep_figures_ready, args=(stop,), name="figures", daemon=True).start()
     threading.Thread(
         target=prices.run,
-        args=(database(), stop, price_refresh, prices_wanted_from, clear_caches, settings()),
+        args=(database(), stop, price_refresh, prices_wanted_from, prices_changed, settings()),
         name="prices",
         daemon=True,
     ).start()
@@ -151,7 +151,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.59.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.60.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -958,7 +958,7 @@ CACHE_SIZE = 200
 
 
 class Kept:
-    """Results by key, each with the moment it was worked out."""
+    """Results by key, each with the moment it was worked out; the least recently used first."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -977,6 +977,18 @@ class Kept:
             self.cleared = True
         self.wake.set()
 
+    def age(self) -> None:
+        """Make everything a little old: still served, but worked out again once asked for.
+        Lasting results are left as they are, as their age does not count."""
+        with self._lock:
+            old = time.monotonic() - CACHE_SECONDS
+            for key, (when, value) in self._values.items():
+                self._values[key] = (min(when, old), value)
+
+    def _used(self, key: tuple) -> None:
+        """Move a result to the end of the queue to be dropped (the lock must be held)."""
+        self._values[key] = self._values.pop(key)
+
     def get(
         self,
         key: tuple,
@@ -990,6 +1002,8 @@ class Kept:
         older than `max_age` are still served, and worked out again in the background."""
         with self._lock:
             held = self._values.get(key)
+            if held:
+                self._used(key)
             if held and not fresh:
                 if lasting:
                     return held[1]
@@ -1007,13 +1021,20 @@ class Kept:
                 generation = self._generation
                 if held and not fresh and time.monotonic() - held[0] < max_age:
                     return held[1]
-            value = work()
-            with self._lock:
-                if generation == self._generation:
-                    if len(self._values) >= CACHE_SIZE:
-                        del self._values[min(self._values, key=lambda k: self._values[k][0])]
-                    self._values[key] = (time.monotonic(), value)
-                    self._due.pop(key, None)
+            try:
+                value = work()
+                with self._lock:
+                    if generation == self._generation:
+                        self._values.pop(key, None)
+                        if len(self._values) >= CACHE_SIZE:
+                            # The one longest unused, not the one worked out longest ago:
+                            # that would be the whole-day figures everything else leans on.
+                            del self._values[next(iter(self._values))]
+                        self._values[key] = (time.monotonic(), value)
+                        self._due.pop(key, None)
+            finally:
+                with self._lock:
+                    self._working.pop(key, None)  # keys change by the minute: leave none behind
             return value
 
     def soon(self, key: tuple, work) -> None:
@@ -1025,7 +1046,10 @@ class Kept:
 
     def holds(self, key: tuple) -> bool:
         with self._lock:
-            return key in self._values
+            if key not in self._values:
+                return False
+            self._used(key)  # the background asks this of the figures it keeps ready
+            return True
 
     def next_due(self) -> tuple[tuple, object] | None:
         """A figure that was served while old, to work out again."""
@@ -1088,6 +1112,23 @@ def until_midnight(func):
 def clear_caches() -> None:
     """Forget worked-out costs, after anything they depend on has changed."""
     _kept.clear()
+
+
+# How many times kept days had been forgotten when prices last changed (see prices_changed).
+_forgotten_at_last_price = 0
+
+
+def prices_changed() -> None:
+    """After half-hourly prices were stored. One for a day that is over changes what was
+    worked out for that day, so everything is worked out again. The usual case is today's,
+    coming in from Home Assistant every half hour: figures over days that are over stand (the
+    heat pump's COP among them), and those that include today are brought up to date."""
+    global _forgotten_at_last_price  # noqa: PLW0603 - a simple marker for the whole process
+    if db.forgotten != _forgotten_at_last_price:
+        _forgotten_at_last_price = db.forgotten
+        clear_caches()
+    else:
+        _kept.age()
 
 
 def keep_figures_ready(stop: threading.Event) -> None:

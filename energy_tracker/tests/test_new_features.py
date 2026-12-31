@@ -927,7 +927,8 @@ def test_heat_pump_true_cost_and_hot_water_split(monkeypatch):
     # Half the house's use, so half the solar it kept, valued at 10p a unit.
     kept_kwh = (now - midnight) / timedelta(minutes=5) * 0.1
     assert hp["solar_gbp"] == pytest.approx(kept_kwh / 2 * 0.10, rel=0.1)
-    assert hp["true_gbp"] == pytest.approx(hp["gbp"] + hp["solar_gbp"], abs=0.01)
+    # Each is rounded to a penny on its own, so the sum can be a penny (and a bit) out.
+    assert hp["true_gbp"] == pytest.approx(hp["gbp"] + hp["solar_gbp"], abs=0.0151)
     assert hp["hot_water"]["kwh"] == pytest.approx(min(0.5, hp["kwh"]), abs=0.05)
     assert hp["heating"]["kwh"] + hp["hot_water"]["kwh"] == pytest.approx(hp["kwh"], abs=0.1)
     assert hp["heating"]["gbp"] + hp["hot_water"]["gbp"] == pytest.approx(hp["gbp"], abs=0.02)

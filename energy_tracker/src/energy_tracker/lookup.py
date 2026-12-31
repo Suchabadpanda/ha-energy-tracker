@@ -75,11 +75,6 @@ def product_lists(client: httpx.Client) -> tuple[list[dict], list[dict]]:
     return _named(fixed), _named(half_hourly)
 
 
-def list_products(client: httpx.Client) -> list[dict]:
-    """Import tariffs on sale now that have the same prices every day."""
-    return product_lists(client)[0]
-
-
 def fetch_slot_prices(
     client: httpx.Client, product: str, region: str, start: datetime, end: datetime
 ) -> list[tuple[int, float]]:

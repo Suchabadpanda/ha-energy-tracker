@@ -3,11 +3,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from energy_tracker.usage import (
-    counter_at,
-    energy_between,
+    Counter,
     half_hour_slots,
     monotonic,
-    uncovered,
 )
 
 
@@ -19,20 +17,20 @@ SAMPLES = [(at(0), 100.0), (at(1), 102.0), (at(2), 102.0), (at(4), 110.0)]
 
 
 def test_counter_is_interpolated_between_samples():
-    assert counter_at(SAMPLES, at(0, 30)) == pytest.approx(101.0)
-    assert counter_at(SAMPLES, at(3)) == pytest.approx(106.0)
+    assert Counter(SAMPLES).at(at(0, 30)) == pytest.approx(101.0)
+    assert Counter(SAMPLES).at(at(3)) == pytest.approx(106.0)
 
 
 def test_counter_is_clamped_outside_the_data():
-    assert counter_at(SAMPLES, at(0) - timedelta(hours=5)) == 100.0
-    assert counter_at(SAMPLES, at(9)) == 110.0
-    assert counter_at([], at(1)) is None
+    assert Counter(SAMPLES).at(at(0) - timedelta(hours=5)) == 100.0
+    assert Counter(SAMPLES).at(at(9)) == 110.0
+    assert Counter([]).at(at(1)) is None
 
 
 def test_energy_between_two_moments():
-    assert energy_between(SAMPLES, at(0), at(4)) == pytest.approx(10.0)
-    assert energy_between(SAMPLES, at(1), at(2)) == 0.0
-    assert energy_between([], at(1), at(2)) is None
+    assert Counter(SAMPLES).between(at(0), at(4)) == pytest.approx(10.0)
+    assert Counter(SAMPLES).between(at(1), at(2)) == 0.0
+    assert Counter([]).between(at(1), at(2)) is None
 
 
 def test_counter_reset_is_ignored():
@@ -52,8 +50,8 @@ def test_half_hour_slots_split_on_settlement_boundaries():
 
 def test_uncovered_counts_only_long_gaps():
     samples = [(at(0), 0.0), (at(0, 10), 1.0), (at(3), 2.0), (at(3, 5), 3.0)]
-    assert uncovered(samples, at(0), at(3, 5)) == timedelta(hours=2, minutes=50)
-    assert uncovered([], at(0), at(2)) == timedelta(hours=2)
+    assert Counter(samples).uncovered(at(0), at(3, 5)) == timedelta(hours=2, minutes=50)
+    assert Counter([]).uncovered(at(0), at(2)) == timedelta(hours=2)
 
 
 def test_clock_change_night_does_not_confuse_the_counter():

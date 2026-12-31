@@ -27,9 +27,8 @@ ENERGY_COLUMNS = {
 }
 COUNTERS = list(ENERGY_COLUMNS.values())
 
-# What each view is divided into, and what the CSV export may be divided into.
+# What each view is divided into.
 VIEW_INTERVAL = {"day": "hour", "week": "day", "month": "day", "year": "month"}
-INTERVALS = ("halfhour", "hour", "day", "month")
 
 
 def period_bounds(period: str, day: date, timezone: ZoneInfo) -> tuple[datetime, datetime]:

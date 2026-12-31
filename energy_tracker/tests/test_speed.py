@@ -252,3 +252,47 @@ def test_the_battery_estimate_is_stored_for_the_day(monkeypatch):
     assert api.battery_size()["kwh"] == 16.0
     api.clear_caches()  # as after a restart
     assert api.battery_size()["kwh"] == 16.0  # the stored one, not worked out again
+
+
+def test_a_new_price_for_today_leaves_the_whole_day_figures_ready():
+    api.prices_changed()  # days forgotten before this test are dealt with
+    whole_days, with_today = [], []
+    figures = api.until_midnight(lambda: whole_days.append(1) or len(whole_days))
+    current = api.kept(lambda: with_today.append(1) or len(with_today))
+    assert figures() == 1 and current() == 1
+    now = int(datetime.now(UTC).timestamp())
+    midnight = api.local_midnight(datetime.now(UTC), api.local_timezone()).timestamp()
+    slot = max(now - now % 1800, int(midnight))
+    # What prices.run does as each half hour's price comes in from Home Assistant.
+    api.database().save_slot_prices("ha:sensor.rate", [(slot, 34.47)])
+    api.prices_changed()
+    assert figures.held() and figures() == 1  # days that are over cost what they did
+    # Figures that include today are still served at once, and worked out again soon.
+    assert current() == 1
+    assert api._kept.next_due() is not None  # noqa: SLF001
+
+
+def test_a_changed_price_for_a_past_day_works_everything_out_again():
+    api.prices_changed()
+    whole_days, with_today = [], []
+    figures = api.until_midnight(lambda: whole_days.append(1) or len(whole_days))
+    current = api.kept(lambda: with_today.append(1) or len(with_today))
+    assert figures() == 1 and current() == 1
+    past = int((datetime.now(UTC) - timedelta(days=3)).timestamp()) // 1800 * 1800
+    api.database().save_slot_prices("ha:sensor.rate", [(past, 6.5)])
+    api.prices_changed()
+    assert not figures.held() and figures() == 2
+    assert current() == 2
+
+
+def test_figures_in_use_are_not_pushed_out_by_newer_ones():
+    calls = []
+    figures = api.until_midnight(lambda: calls.append(1) or len(calls))
+    assert figures() == 1
+    # Today's COP is kept under a new key every five minutes: a day's worth and more.
+    for step in range(api.CACHE_SIZE * 2):
+        api._kept.get(("cop", step), lambda s=step: s)  # noqa: SLF001
+        assert figures.held()
+    assert figures() == 1
+    assert len(api._kept._values) <= api.CACHE_SIZE  # noqa: SLF001
+    assert len(api._kept._working) == 0  # noqa: SLF001 - nothing left behind for old keys
