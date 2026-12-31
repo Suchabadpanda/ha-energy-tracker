@@ -11,11 +11,12 @@
   <header>
     <h1>Energy Tracker</h1>
     <nav class="pages" aria-label="Pages">
-      <a href="./">Now</a>
-      <a href="history" aria-current="page">History</a>
-      <a href="devices">Devices</a>
-      <a href="money">Money</a>
-      <a href="settings">Settings</a>
+      <a href="./" data-page="overview">Overview</a>
+      <a href="today" data-page="today">Today</a>
+      <a href="history" data-page="history" aria-current="page">History</a>
+      <a href="devices" data-page="devices">Devices</a>
+      <a href="money" data-page="money">Money</a>
+      <a href="settings" data-page="settings">Settings</a>
     </nav>
     <div class="right">
       <div id="status">Loading…</div>
@@ -56,7 +57,7 @@
     <div class="tiles" id="history-devices-tiles"></div>
     <div class="hint" id="history-devices-hint"></div>
   </div>
-  <div class="chart" style="margin-top: 12px;">
+  <div class="chart" style="margin-top: 16px;">
     <div class="empty" id="history-empty" hidden>No readings for this period.</div>
     <div class="plot">
       <svg id="history-chart" viewBox="0 0 900 300" role="img" aria-label="Energy in each part of the chosen period"></svg>
@@ -83,6 +84,39 @@
           <option value="month">month</option>
         </select></label>
       <a class="button" id="history-download" href="#" download>Download CSV</a>
+    </div>
+  </div>
+
+  <div class="section-head">
+    <h2 id="month-title">Cost this month</h2>
+    <div class="nav">
+      <button type="button" id="month-prev" aria-label="Previous month">&lsaquo;</button>
+      <button type="button" id="month-next" aria-label="Next month">&rsaquo;</button>
+      <button type="button" id="month-current">This month</button>
+    </div>
+  </div>
+  <div class="columns">
+    <div class="panel">
+      <div class="cost-lines" id="month"></div>
+      <div class="hint" id="month-hint"></div>
+    </div>
+    <div class="panel" id="month-devices" hidden>
+      <h3>Cost by device</h3>
+      <div class="device-bars" id="month-devices-bars"></div>
+      <div class="hint" id="month-devices-carried"></div>
+      <details>
+        <summary>How this is shared out</summary>
+        <div class="hint">Each device pays for the electricity that actually supplied it, half hour by half hour:
+      grid power at that half hour's price, and battery power at what charging the battery cost. So a car
+      charged overnight costs the night rate, and the house run from the battery by day carries the cost of
+      charging it. Battery export is electricity stored in the battery and later sold back to the grid: what
+      it cost to store is no device's, and the payment for it is in Export credit. The standing charge and
+      export credit belong to the house as a whole and are left out. See
+      "Running costs by device" on the Devices page for earlier months. The heat pump's heating and hot water are measured from its own modes
+      (the hot_water_mode_entity option) or else the hot water tank's reheats (hot_water_tank_entity); on other
+      days, up to the heat pump's usual warm-day use counts as hot water and the rest as heating. Its COP (today)
+      and SCOP (the month) are estimates: see Estimated SCOP on the Devices page.</div>
+      </details>
     </div>
   </div>
 
@@ -170,7 +204,7 @@
           <tbody id="month-grid"></tbody>
         </table>
       </div>
-      <div class="hint">Choose a month to open its costs on the Now page. * means only part of the month was counted.</div>
+      <div class="hint">Choose a month to open its costs above. * means only part of the month was counted.</div>
     </details>
   </div>
 
@@ -184,7 +218,7 @@
   <div id="averages-section">
     <div class="tiles" id="averages-tiles"></div>
     <div class="hint" id="averages-highlights"></div>
-    <div class="chart" style="margin-top: 12px;">
+    <div class="chart" style="margin-top: 16px;">
       <div class="table-scroll">
         <table>
           <thead id="averages-head"></thead>
@@ -205,7 +239,7 @@
     </select>
   </div>
   <div class="tiles" id="performance-tiles"></div>
-  <div class="chart" style="margin-top: 12px;">
+  <div class="chart" style="margin-top: 16px;">
     <div class="hint" id="performance-hint" style="margin-top: 0;"></div>
     <details id="performance-months">
       <summary>Month by month</summary>
@@ -267,7 +301,7 @@
     </select>
   </div>
   <div class="tiles" id="upgrade-tiles"></div>
-  <div class="chart" style="margin-top: 12px;">
+  <div class="chart" style="margin-top: 16px;">
     <div class="hint" id="upgrade-summary" style="margin-top: 0;"></div>
     <div class="table-scroll" id="upgrade-table-box" hidden>
       <table>

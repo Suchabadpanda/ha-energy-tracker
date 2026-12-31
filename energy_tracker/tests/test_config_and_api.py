@@ -329,7 +329,7 @@ def test_payback_can_also_be_measured_against_a_second_tariff():
     )
 
 
-PAGE_ADDRESSES = ["/", "/history", "/devices", "/money", "/settings"]
+PAGE_ADDRESSES = ["/", "/today", "/history", "/devices", "/money", "/settings"]
 
 
 def test_every_page_is_served_with_the_shared_files_named_by_version():
@@ -344,8 +344,43 @@ def test_every_page_is_served_with_the_shared_files_named_by_version():
     assert script.status_code == 200 and "immutable" in script.headers["cache-control"]
     assert '"/api/' not in script.text and "'/api/" not in script.text
     assert client.get("/app.css").status_code == 200
+    assert client.get("/overview.js").headers["content-type"].startswith("text/javascript")
+    assert client.get("/overview").status_code == 404  # the first page has one address
     assert client.get("/nowhere").status_code == 404
     assert client.get("/healthz").status_code == 200  # not taken for a page
+
+
+def test_the_fonts_are_served_by_the_app_itself():
+    import re
+
+    styles = client.get("/app.css").text
+    fonts = re.findall(r"url\((barlow[^)]+)\)", styles)
+    assert len(fonts) == 4
+    for name in fonts:
+        font = client.get("/" + name)
+        assert font.status_code == 200 and font.headers["content-type"] == "font/woff2"
+        assert font.content[:4] == b"wOF2" and "immutable" in font.headers["cache-control"]
+    for address in PAGE_ADDRESSES:  # nothing is fetched from anywhere else
+        assert not re.findall(r'(?:src|<link[^>]+href)="https?:', client.get(address).text)
+
+
+def test_every_element_the_overview_fills_in_is_on_it():
+    import re
+
+    page, script = client.get("/").text, client.get("/overview.js").text
+    wanted = {f"ov-{name}" for name in re.findall(r'\bov\("([^"]+)"\)', script)}
+    assert len(wanted) > 20
+    for name in wanted | set(re.findall(r'getElementById\("([^"]+)"\)', script)):
+        assert f'id="{name}"' in page, name
+
+
+def test_each_page_marks_itself_in_the_row_of_pages():
+    for address in PAGE_ADDRESSES:
+        name = address.strip("/") or "overview"
+        text = client.get(address).text
+        assert text.count('aria-current="page"') == 1
+        assert f'data-page="{name}" aria-current="page"' in text
+        assert f'<body data-page="{name}">' in text
 
 
 def test_each_section_is_on_exactly_one_page_and_every_element_the_script_uses_exists():
@@ -361,9 +396,8 @@ def test_each_section_is_on_exactly_one_page_and_every_element_the_script_uses_e
             assert found not in seen, f"{found} is on both {seen[found]} and {address}"
             seen[found] = address
     script = client.get("/app.js").text
-    made_by_script = {"cost-devices-tiles", "month-devices-tiles"}  # built from a box's id
     for wanted in set(re.findall(r'getElementById\("([^"]+)"\)', script)):
-        assert wanted in seen or wanted in shared or wanted in made_by_script, wanted
+        assert wanted in seen or wanted in shared, wanted
 
 
 def test_opening_a_page_marks_it_in_use_for_the_background_figures():

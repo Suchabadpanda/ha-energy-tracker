@@ -6,9 +6,16 @@
 // reading or two when something switches on or off; it is clamped at zero.
 // How money is written: the main symbol and the small unit prices are entered in. Set from
 // the app's options (api/setup) before anything is drawn.
-// Which page this is (each page has some of the sections): now, history, devices, money or
-// settings. The code for every section is shared; a section not on this page is never fetched.
-const PAGE = document.body.dataset.page || "now";
+// Which page this is (each page has some of the sections): overview, today, history, devices,
+// money or settings. The code for every section is shared; a section not on this page is never fetched.
+const PAGE = document.body.dataset.page || "overview";
+// Addresses from before the Overview (0.62.0), when the month's cost and the live tiles were on
+// the first page.
+if (PAGE === "overview") {
+  if (new URLSearchParams(location.search).has("month") || location.hash === "#month-title") {
+    location.replace("history" + location.search + "#month-title");
+  } else if (/^#(flows|usage)-heading$/.test(location.hash)) location.replace("today" + location.hash);
+}
 const onPage = id => document.getElementById(id) !== null;
 
 // View only: anyone signed into Home Assistant can look, but only those allowed (the add-on's
@@ -102,13 +109,6 @@ const DEVICE_TILES = [
   { metric: "rest_kwh", label: "House load", unit: "kWh", digits: 1, color: "var(--house)" },
   { metric: "ev_charger_kwh", label: "EV charger", unit: "kWh", digits: 1, needs: "ev_charger", color: "var(--ev)" },
   { metric: "heat_pump_kwh", label: "Heat pump", unit: "kWh", digits: 1, needs: "smart_load", color: "var(--heatpump)" },
-];
-const COST_TILES = [
-  { metric: "net_gbp", label: "Net cost so far", prefix: "£", color: "var(--accent)" },
-  { metric: "import_gbp", label: "Import", prefix: "£", color: "var(--grid)" },
-  { metric: "export_credit_gbp", label: "Export credit", prefix: "£", color: "var(--export)" },
-  { metric: "standing_charge_gbp", label: "Standing charge", prefix: "£", color: "var(--muted)" },
-  { metric: "saved_gbp", label: "Saved by off-peak", prefix: "£", color: "var(--good)" },
 ];
 const FLOW_LINES = [
   { metric: "pv_power", color: "var(--solar)", label: "Solar" },
@@ -208,11 +208,16 @@ function withDerived(series) {
   };
 }
 
+// How wide the charts are drawn: narrower on a phone, so their labels stay readable when the
+// drawing is fitted to the screen.
+const chartWidth = () => window.matchMedia("(max-width: 700px)").matches ? 360 : 900;
+
 // Draws axes for a 24-hour chart and returns helpers for plotting on it.
 function chartFrame(svgId, emptyId, values) {
   const svg = document.getElementById(svgId);
   const NS = "http://www.w3.org/2000/svg";
-  const W = 900, H = 300, L = 44, R = 10, T = 10, B = 26;
+  const W = chartWidth(), H = 300, L = 44, R = 10, T = 18, B = 26;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.replaceChildren();
   document.getElementById(emptyId).hidden = values.length > 1;
   if (values.length < 2) return null;
@@ -236,9 +241,10 @@ function chartFrame(svgId, emptyId, values) {
     add("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 ? "zero" : "gridline" });
     add("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", class: "axis" }, v);
   }
+  add("text", { x: L - 8, y: 10, "text-anchor": "end", class: "axis" }, "kW");
   const hours = (end - start) / 3600000;
   if (hours <= 26) {
-    for (let h = 0; h <= 24; h += 4) {
+    for (let h = 0; h <= 24; h += W < 900 ? 8 : 4) {
       const t = start + h * hours / 24 * 3600 * 1000;
       const label = new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       add("text", { x: x(t), y: H - 8, "text-anchor": h === 0 ? "start" : h === 24 ? "end" : "middle",
@@ -246,7 +252,7 @@ function chartFrame(svgId, emptyId, values) {
     }
   } else {
     // Longer periods are marked at midnight: every day for a week, every fifth for a month.
-    const every = hours <= 24 * 8 ? 1 : 5;
+    const every = hours <= 24 * 8 ? 1 : W < 900 ? 7 : 5;
     const day = new Date(start);
     day.setHours(24, 0, 0, 0);
     for (let n = 0; day.getTime() <= end; n++, day.setDate(day.getDate() + 1)) {
@@ -458,27 +464,18 @@ function incomeNote(income) {
   return parts.join("; ");
 }
 
-function renderCost(tilesId, hintId, cost, finished = false, income = null) {
-  // Under the import tile, show how many kWh fell in each price band.
-  const bands = (cost?.import_bands ?? [])
-    .map(b => b.kwh.toFixed(1) + " kWh at " + (b.average ? "an average of " : "") + (b.p_per_kwh ?? "–") + MINOR).join(", ");
-  const days = cost?.standing_charge_days;
-  // A month that is over shows its final cost, not a running total.
-  const tiles = COST_TILES.map(t => finished && t.metric === "net_gbp" ? { ...t, label: "Net cost" } : t);
-  const readings = asReadings(cost, {
-    import_gbp: bands,
-    export_credit_gbp: cost ? cost.export_kwh.toFixed(1) + " kWh" : "",
-    standing_charge_gbp: days > 1 ? days + " days" : "",
-    saved_gbp: cost ? CUR + cost.all_day_rate_gbp.toFixed(2) + " if all at the day rate" : "",
-  });
-  if (cost && income) {
-    tiles.push(...INCOME_TILES);
-    Object.assign(readings, asReadings(income, {
-      extra_income_gbp: incomeNote(income),
-      net_after_income_gbp: "Net cost less extra income",
-    }));
-  }
-  renderTiles(document.getElementById(tilesId), tiles, readings);
+// A period's costs, one line each, adding up to the net cost.
+function renderCost(boxId, hintId, cost, finished = false, income = null) {
+  const box = document.getElementById(boxId);
+  const line = (name, amount, note = "", total = false) => {
+    const row = Object.assign(document.createElement("div"), { className: "cost-line" + (total ? " total" : "") });
+    row.append(Object.assign(document.createElement("span"), { className: "name", textContent: name }),
+               Object.assign(document.createElement("span"), { className: "amount", textContent: amount }));
+    if (note) row.append(Object.assign(document.createElement("span"), { className: "note", textContent: note }));
+    return row;
+  };
+  // What comes off the cost is shown with a minus, so the lines can be read as a sum.
+  const off = value => money(value >= 0.005 ? -value : 0);
   document.getElementById(hintId).textContent = cost
     ? [cost.tariff + ".",
        cost.vat_percent ? "Costs include " + cost.vat_percent + "% VAT; prices shown are before VAT."
@@ -486,89 +483,97 @@ function renderCost(tilesId, hintId, cost, finished = false, income = null) {
        cost.standing_charge_gbp ? "" : "Standing charge not set: add it under Tariff rates.",
        coverageHint(cost)].filter(Boolean).join(" ")
     : "";
+  if (!cost) {
+    box.replaceChildren(line(finished ? "Net cost" : "Net cost so far", "–", "No data"));
+    return;
+  }
+  // Under the import cost, how many kWh fell in each price band.
+  const bands = (cost.import_bands ?? [])
+    .map(b => b.kwh.toFixed(1) + " kWh at " + (b.average ? "an average of " : "") + (b.p_per_kwh ?? "–") + MINOR).join(", ");
+  const days = cost.standing_charge_days;
+  const saved = CUR + cost.all_day_rate_gbp.toFixed(2) + " if all at the day rate" +
+    (cost.saved_gbp > 0 ? ", so " + money(cost.saved_gbp) + " saved by off-peak" : "");
+  const rows = [
+    line("Import", money(cost.import_gbp), bands),
+    line("Standing charge", money(cost.standing_charge_gbp), days > 1 ? days + " days" : ""),
+    line("Export credit", off(cost.export_credit_gbp), cost.export_kwh.toFixed(1) + " kWh"),
+    line(finished ? "Net cost" : "Net cost so far", money(cost.net_gbp), saved, true),
+  ];
+  if (income) {
+    rows.push(line("Extra income", off(income.extra_income_gbp), incomeNote(income)),
+              line("Net cost after income", income.net_after_income_gbp == null ? "–" : money(income.net_after_income_gbp), "", true));
+  }
+  box.replaceChildren(...rows);
 }
+
+// One device's cost: its name and amount, a bar of its share, and a note.
+function deviceBar(name, colour, amount, share, note, title = "") {
+  const row = Object.assign(document.createElement("div"), { className: "device-bar", title });
+  row.style.setProperty("--c", colour);
+  const top = Object.assign(document.createElement("div"), { className: "top" });
+  top.append(Object.assign(document.createElement("span"), { textContent: name }),
+             Object.assign(document.createElement("span"), { className: "amount", textContent: amount }));
+  const track = Object.assign(document.createElement("div"), { className: "track" });
+  const fill = Object.assign(document.createElement("div"), { className: "fill" });
+  fill.style.width = Math.max(0, Math.min(100, share ?? 0)) + "%";
+  track.append(fill);
+  row.append(top, track, Object.assign(document.createElement("div"), { className: "note", textContent: note }));
+  return row;
+}
+const DEVICE_COLOURS = { heat_pump: "var(--heatpump)", ev_charger: "var(--ev)", rest: "var(--house)" };
+const deviceNames = split => ({ heat_pump: split.smart_load_label || "Heat pump", ev_charger: "EV charger", rest: "House load" });
 
 // What the heat pump, the EV charger and the rest of the house cost, following the energy.
 function renderByDevice(boxId, split) {
   const box = document.getElementById(boxId);
   box.hidden = !split;
   if (!split) return;
-  const names = { heat_pump: split.smart_load_label || "Heat pump", ev_charger: "EV charger", rest: "House load" };
-  const colours = { heat_pump: "var(--heatpump)", ev_charger: "var(--ev)", rest: "var(--house)" };
-  const tiles = [], readings = {};
-  // House load first, then the EV charger, then the heat pump (and its split, after).
-  for (const key of ["rest", "ev_charger", "heat_pump"].filter(k => split.parts[k])) {
+  const names = deviceNames(split);
+  const today = boxId === "cost-devices";
+  // House load first, then the EV charger, then the heat pump.
+  const bars = ["rest", "ev_charger", "heat_pump"].filter(k => split.parts[k]).map(key => {
     const part = split.parts[key];
-    tiles.push({ metric: key, label: names[key], prefix: "£", color: colours[key] });
     const lines = [part.kwh.toFixed(1) + " kWh, " + part.share_percent + "% of the total"];
-    readings[key] = { value: part.gbp, note: lines.join("\n") };
-  }
-  const row = document.getElementById(boxId + "-tiles");
-  renderTiles(row, tiles, readings);
-
-  // One more tile, after the devices: the heat pump split into heating and hot water.
-  const hp = split.parts.heat_pump;
-  if (hp?.heating) {
-    const tile = Object.assign(document.createElement("div"), { className: "tile tinted split" });
-    tile.style.setProperty("--c", colours.heat_pump);
-    tile.append(Object.assign(document.createElement("div"), { className: "label", textContent: names.heat_pump + " split" }));
-    const halves = Object.assign(document.createElement("div"), { className: "halves" });
-    for (const [sub, label] of [["heating", "Heating"], ["hot_water", "Hot water"]]) {
-      const piece = hp[sub];
-      const half = document.createElement("div");
-      half.append(
-        Object.assign(document.createElement("div"), { className: "label", textContent: label }),
-        Object.assign(document.createElement("div"), { className: "value", textContent: money(piece.gbp) }),
-        Object.assign(document.createElement("div"), { className: "note", textContent: piece.kwh.toFixed(1) + " kWh" }));
-      halves.append(half);
+    let title = "";
+    if (key === "heat_pump" && part.heating) {
+      // Split into heating and hot water: measured from the tank's reheats, or estimated.
+      lines.push("Heating " + money(part.heating.gbp) + " (" + part.heating.kwh.toFixed(1) + " kWh), hot water " +
+        money(part.hot_water.gbp) + " (" + part.hot_water.kwh.toFixed(1) + " kWh)");
+      const measured = part.split_measured_days ?? 0;
+      lines.push(measured >= part.split_days ? "Split measured from the heat pump's hot water runs"
+        : measured ? "Split measured on " + measured + " of " + part.split_days + " days; the rest estimated"
+        : "Split estimated from the heat pump's use on warm days");
     }
-    tile.append(halves);
-    // Say how the split was made: measured from the tank's reheats, or estimated.
-    const measuredDays = hp.split_measured_days ?? 0;
-    tile.append(Object.assign(document.createElement("div"), { className: "note",
-      textContent: measuredDays >= hp.split_days ? "Measured from the heat pump's hot water runs"
-        : measuredDays ? "Measured on " + measuredDays + " of " + hp.split_days + " days; the rest estimated"
-        : "Estimated from the heat pump's use on warm days" }));
-    row.append(tile);
-  }
-  // The heat pump's estimated efficiency: its COP today, or its SCOP over the month.
-  const eff = hp?.efficiency;
-  if (eff) {
-    const today = boxId === "cost-devices";
-    const fixed = v => v == null ? "–" : v.toFixed(2);
-    const tile = Object.assign(document.createElement("div"), { className: "tile tinted",
-      title: (eff.metered_from ? "The heat the heat pump gave out (measured by the heat meter where it covers the days, modelled before) "
-                               : "An estimate (there is no heat meter): the heat the heat pump gave out ") +
-             "divided by the electricity it used. See Estimated SCOP on the Devices page for how it is worked out." });
-    tile.style.setProperty("--c", colours.heat_pump);
-    const parts = [eff.heating_scop != null ? "Heating " + fixed(eff.heating_scop) : "",
-                   eff.hot_water_cop != null ? "hot water " + fixed(eff.hot_water_cop) : ""].filter(Boolean).join(", ");
-    const lines = [parts || (today ? "Too little use yet today" : "Too little use yet"),
-                   eff.scop != null ? (eff.metered_days && eff.metered_days >= eff.days ? "Measured: " : "Estimate: ") + eff.heat_kwh.toLocaleString() + " kWh of heat from " + eff.kwh.toFixed(1) + " kWh" : ""];
-    if (!today && eff.measured_days < eff.days) lines.push(eff.measured_days + " of " + eff.days + " days measured; the rest estimated");
-    tile.append(
-      Object.assign(document.createElement("div"), { className: "label", textContent: names.heat_pump + (today ? " COP today" : " SCOP") }),
-      Object.assign(document.createElement("div"), { className: "value", textContent: fixed(eff.scop) }),
-      Object.assign(document.createElement("div"), { className: "note", textContent: lines.filter(Boolean).join("\n"), style: "white-space: pre-line" }));
-    row.append(tile);
-  }
+    // The heat pump's estimated efficiency: its COP today, or its SCOP over the month.
+    const eff = key === "heat_pump" ? part.efficiency : null;
+    if (eff) {
+      const fixed = v => v == null ? "–" : v.toFixed(2);
+      const parts = [eff.heating_scop != null ? "heating " + fixed(eff.heating_scop) : "",
+                     eff.hot_water_cop != null ? "hot water " + fixed(eff.hot_water_cop) : ""].filter(Boolean).join(", ");
+      lines.push((today ? "COP today " : "SCOP ") + fixed(eff.scop) + (parts ? ": " + parts : today ? " (too little use yet today)" : " (too little use yet)"));
+      if (eff.scop != null) {
+        lines.push((eff.metered_days && eff.metered_days >= eff.days ? "Measured: " : "Estimate: ") +
+          eff.heat_kwh.toLocaleString() + " kWh of heat from " + eff.kwh.toFixed(1) + " kWh");
+      }
+      if (!today && eff.measured_days < eff.days) lines.push(eff.measured_days + " of " + eff.days + " days measured; the rest estimated");
+      title = (eff.metered_from ? "The heat the heat pump gave out (measured by the heat meter where it covers the days, modelled before) "
+                                : "An estimate (there is no heat meter): the heat the heat pump gave out ") +
+              "divided by the electricity it used. See Estimated SCOP on the Devices page for how it is worked out.";
+    }
+    return deviceBar(names[key], DEVICE_COLOURS[key], money(part.gbp), part.share_percent, lines.join("\n"), title);
+  });
   // Electricity stored in the battery and sold back to the grid: no device used it.
   const sold = split.battery_export;
   if (sold) {
-    const tile = Object.assign(document.createElement("div"), { className: "tile tinted",
-      title: "Electricity stored in the battery, then sold back to the grid (in an export event, say). " +
-             "What it cost to store it is not any device's; the payment for it is in Export credit." });
-    tile.style.setProperty("--c", "var(--battery)");
-    tile.append(
-      Object.assign(document.createElement("div"), { className: "label", textContent: "Battery export" }),
-      Object.assign(document.createElement("div"), { className: "value", textContent: money(sold.gbp) }),
-      Object.assign(document.createElement("div"), { className: "note",
-        textContent: sold.kwh.toFixed(1) + " kWh sold from the battery, " + sold.share_percent + "% of the total" }));
-    row.append(tile);
+    bars.push(deviceBar("Battery export", "var(--battery)", money(sold.gbp), sold.share_percent,
+      sold.kwh.toFixed(1) + " kWh sold from the battery, " + sold.share_percent + "% of the total",
+      "Electricity stored in the battery, then sold back to the grid (in an export event, say). " +
+      "What it cost to store it is not any device's; the payment for it is in Export credit."));
   }
+  document.getElementById(boxId + "-bars").replaceChildren(...bars);
   const carried = document.getElementById(boxId + "-carried");
   const amount = split.carried_gbp ?? 0;
-  const period = boxId === "cost-devices" ? "today" : "this month";
+  const period = today ? "today" : "this month";
   carried.textContent = split.from
     ? "From " + new Date(split.from + "T00:00").toLocaleDateString([], { day: "numeric", month: "long" }) +
       ", when the device readings begin, so these do not add up to the whole month's import."
@@ -612,13 +617,22 @@ let selectedMonth = /^\d{4}-\d{2}$/.test(new URLSearchParams(location.search).ge
   ? new URLSearchParams(location.search).get("month") : null;
 let monthLinks = { previous: null, next: null };
 
+let monthAskedCount = 0;
+// A month's cost, on the History page.
+async function refreshMonth() {
+  if (!onPage("month") || !sectionOpen("month-title")) return;
+  const asked = ++monthAskedCount;
+  const month = await getJson("api/month" + (selectedMonth ? "?month=" + selectedMonth : "")).catch(() => null);
+  if (asked === monthAskedCount) renderMonth(month);
+}
 function showMonth(key) {
-  if (!onPage("month")) {  // the month's cost is on the Now page
-    location.href = "./" + (key ? "?month=" + key : "") + "#month-title";
-    return;
-  }
   selectedMonth = key;
-  refresh();
+  refreshMonth();
+}
+// From the table of months further down the same page: go up to it too.
+function openMonth(key) {
+  showMonth(key);
+  goToSection(document.getElementById("month-title"));
 }
 document.getElementById("month-prev")?.addEventListener("click", () => showMonth(monthLinks.previous));
 document.getElementById("month-next")?.addEventListener("click", () => showMonth(monthLinks.next));
@@ -713,7 +727,7 @@ function renderYears(data) {
         button.className = "link";
         button.type = "button";
         button.textContent = money(showTotal ? m.total_gbp : m.cost.net_gbp) + (m.cost.full_period ? "" : " *");
-        button.addEventListener("click", () => showMonth(m.key));
+        button.addEventListener("click", () => openMonth(m.key));
         td.replaceChildren(button);
       }
       return td;
@@ -845,24 +859,27 @@ let currentRates = null;  // the tariff period in force today
 // Things about the rates that need attention, shown at the top of the page.
 function renderReminders(found) {
   const box = document.getElementById("reminders");
-  box.replaceChildren(...(found ?? []).map(r => {
-    const text = r.kind === "fixed_ending"
-      ? "The fixed price on " + r.tariff + " ends on " + dayText(r.date) + " (" +
-        (r.days === 0 ? "today" : r.days === 1 ? "tomorrow" : "in " + r.days + " days") +
-        "). Enter the rates that follow under Tariff rates, or use the Tariff switch planner to weigh up a move."
-      : r.kind === "fixed_ended"
-      ? "The fixed price on " + r.tariff + " ended on " + dayText(r.date) + ". Costs are still being worked out at " +
-        "the old rates: enter the new ones under Tariff rates, starting the day after."
-      : "Published prices for " + r.tariff + " could not be fetched (" + r.error + "). Costs use the typed-in " +
-        "rates for any half hour without a published price, and are corrected once prices arrive.";
-    return Object.assign(document.createElement("div"), { textContent: text });
-  }));
+  if (!box) return;  // the Overview lists them under Worth a look
+  box.replaceChildren(...(found ?? []).map(r =>
+    Object.assign(document.createElement("div"), { textContent: reminderText(r) })));
   box.hidden = !box.children.length;
+}
+function reminderText(r) {
+  return r.kind === "fixed_ending"
+    ? "The fixed price on " + r.tariff + " ends on " + dayText(r.date) + " (" +
+      (r.days === 0 ? "today" : r.days === 1 ? "tomorrow" : "in " + r.days + " days") +
+      "). Enter the rates that follow under Tariff rates, or use the Tariff switch planner to weigh up a move."
+    : r.kind === "fixed_ended"
+    ? "The fixed price on " + r.tariff + " ended on " + dayText(r.date) + ". Costs are still being worked out at " +
+      "the old rates: enter the new ones under Tariff rates, starting the day after."
+    : "Published prices for " + r.tariff + " could not be fetched (" + r.error + "). Costs use the typed-in " +
+      "rates for any half hour without a published price, and are corrected once prices arrive.";
 }
 
 function renderTariffs(data) {
   renderReminders(data.reminders);
   currentRates = data.periods.find(p => p.effective_from === data.current_from) ?? null;
+  if (PAGE === "overview") overviewRates(data);
   if (!onPage("tariff-rows")) return;  // the table is on the Settings page
   const cell = text => { const td = document.createElement("td"); td.textContent = text; return td; };
   const rows = data.periods.map((period, index) => {
@@ -993,7 +1010,8 @@ function drawHistory(data) {
   const svg = document.getElementById("history-chart");
   const tip = document.getElementById("history-tip");
   const NS = "http://www.w3.org/2000/svg";
-  const W = 900, H = 300, L = 44, R = 10, T = 12, B = 26;
+  const W = chartWidth(), H = 300, L = 44, R = 10, T = 12, B = 26;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.replaceChildren();
   tip.hidden = true;
   seriesLegend(document.getElementById("history-legend"), "history",
@@ -1027,7 +1045,7 @@ function drawHistory(data) {
   const band = (W - L - R) / rows.length;
   const gap = 2, pad = Math.min(8, band * 0.12);
   const bar = Math.max(1.5, (band - pad * 2 - gap * (shownSeries.length - 1)) / shownSeries.length);
-  const labelEvery = Math.ceil(rows.length / 16);
+  const labelEvery = Math.ceil(rows.length / (W < 900 ? 6 : 16));
   const events = data.income?.events ?? [];
   rows.forEach((row, i) => {
     const left = L + i * band;
@@ -1113,7 +1131,7 @@ function renderHistory(data) {
   const reading = (value, note) => value === undefined ? undefined : { value, note };
   const income = cost ? data.income : null;
   renderTiles(document.getElementById("history-tiles"), [
-    // Coloured like the matching lines on the charts and the Now page's cost tiles.
+    // Coloured like the matching lines on the charts.
     { metric: "solar", label: "Solar generated", unit: "kWh", digits: 1, color: "var(--solar)" },
     { metric: "used", label: "Used", unit: "kWh", digits: 1, color: "var(--load)" },
     { metric: "imported", label: "Imported", unit: "kWh", digits: 1, color: "var(--grid)" },
@@ -1160,7 +1178,7 @@ function updateDownload(data) {
     "api/export.csv?period=" + data.period + "&day=" + data.start + "&interval=" + select.value;
 }
 
-// What each device cost over the period, one card each, like the Now page's cost by device.
+// What each device cost over the period, one figure each.
 function renderHistoryDevices(data) {
   const box = document.getElementById("history-devices");
   const any = data?.has_data && (data.heat_pump || data.ev_charger);
@@ -1703,7 +1721,8 @@ function drawComfort() {
     parent.append(node);
     return node;
   };
-  const left = 56, right = 860, top = 16, bottom = 236;
+  const left = 56, right = chartWidth() - 40, top = 16, bottom = 236;
+  chart.setAttribute("viewBox", `0 0 ${chartWidth()} 280`);
   const values = rows.flatMap(r => rooms.map(room => r.rooms[room.key]?.average)).filter(v => v != null);
   const low = Math.floor(Math.min(...values, tgt - bnd) - 0.5);
   const high = Math.ceil(Math.max(...values, tgt + bnd) + 0.5);
@@ -1720,7 +1739,7 @@ function drawComfort() {
   add("line", { x1: left, x2: right, y1: y(tgt), y2: y(tgt), stroke: "var(--good)", "stroke-width": 1.5, "stroke-dasharray": "5 4" });
   const slot = (right - left) / Math.max(rows.length, 1);
   const xAt = i => left + slot * (i + 0.5);
-  const every = Math.ceil(rows.length / 12);
+  const every = Math.ceil(rows.length / (chartWidth() < 900 ? 5 : 12));
   rows.forEach((r, i) => {
     if (i % every === 0) add("text", { x: xAt(i), y: bottom + 18, "text-anchor": "middle", "font-size": 12, fill: "var(--muted)" }, comfortShort[comfortPeriod](r.name));
   });
@@ -3276,7 +3295,8 @@ function renderHeating(data) {
   };
   chart.replaceChildren();
   const points = data.points.slice(-365);
-  const left = 56, right = 884, top = 30, bottom = 280;
+  const left = 56, right = chartWidth() - 16, top = 30, bottom = 280;
+  chart.setAttribute("viewBox", `0 0 ${chartWidth()} 320`);
   const temps = points.map(p => p.temperature);
   const tMin = Math.floor(Math.min(...temps, 0) / 5) * 5, tMax = Math.ceil(Math.max(...temps, 20) / 5) * 5;
   const lineAt = t => data.line ? Math.max(0, data.line.slope * t + data.line.intercept) : 0;
@@ -3485,7 +3505,8 @@ function drawHeatGenerated() {
     return node;
   };
   chart.replaceChildren();
-  const left = 56, right = 884, top = 20, bottom = 226;
+  const left = 56, right = chartWidth() - 16, top = 20, bottom = 226;
+  chart.setAttribute("viewBox", `0 0 ${chartWidth()} 260`);
   const pred = heatGenPeriod === "years" ? hg.prediction : null;
   const peak = Math.max(1, ...rows.map(r => r.heat_kwh), pred?.high_kwh ?? 0);
   const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].find(s => peak / s <= 5) ?? 50000;
@@ -3498,7 +3519,7 @@ function drawHeatGenerated() {
   add("text", { x: 8, y: 12, "font-size": 12, fill: "var(--muted)" }, "kWh of heat");
   const slot = (right - left) / Math.max(rows.length, 1);
   const width = Math.max(2, Math.min(60, slot * 0.7));
-  const every = Math.ceil(rows.length / 12);
+  const every = Math.ceil(rows.length / (chartWidth() < 900 ? 5 : 12));
   rows.forEach((r, i) => {
     const cx = left + slot * (i + 0.5);
     const g = add("g", {});
@@ -3618,7 +3639,8 @@ function drawScopChart() {
     parent.append(node);
     return node;
   };
-  const left = 56, right = 800, top = 20, bottom = 226;
+  const left = 56, right = chartWidth() - 100, top = 20, bottom = 226;
+  chart.setAttribute("viewBox", `0 0 ${chartWidth()} 260`);
   const values = rows.flatMap(r => series.map(s => r[s.key])).filter(v => v != null);
   // Odd days (a defrost, a day away) can be wild: keep the axis to what a heat pump can do.
   const yMax = Math.min(8, Math.max(5, Math.ceil(Math.max(...values, pred?.scop ?? 0, design ?? 0))));
@@ -3630,7 +3652,7 @@ function drawScopChart() {
   add("text", { x: 8, y: 12, "font-size": 12, fill: "var(--muted)" }, "COP");
   const slot = (right - left) / Math.max(rows.length, 1);
   const xAt = i => left + slot * (i + 0.5);
-  const every = Math.ceil(rows.length / 12);
+  const every = Math.ceil(rows.length / (chartWidth() < 900 ? 5 : 12));
   rows.forEach((r, i) => {
     if (i % every === 0) add("text", { x: xAt(i), y: bottom + 18, "text-anchor": "middle", "font-size": 12, fill: "var(--muted)" }, short(r.name));
   });
@@ -3836,7 +3858,8 @@ function fillRoiForm(data) {
 function drawPayback(p, totalCost, billed, second) {
   const svg = document.getElementById("roi-chart");
   const NS = "http://www.w3.org/2000/svg";
-  const W = 900, H = 300, L = 58, R = 14, T = 12, B = 26;
+  const W = chartWidth(), H = 300, L = 58, R = 14, T = 12, B = 26;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.replaceChildren();
   const time = d => new Date(d + "T00:00").getTime();
   const actual = p.series.map(([d, v]) => [time(d), v]);
@@ -3872,7 +3895,7 @@ function drawPayback(p, totalCost, billed, second) {
   }
   // A label at each 1 January, thinned so they never crowd.
   const firstYear = new Date(start).getFullYear() + 1, lastYear = new Date(end).getFullYear();
-  const every = Math.max(1, Math.ceil((lastYear - firstYear + 1) / 10));
+  const every = Math.max(1, Math.ceil((lastYear - firstYear + 1) / (W < 900 ? 5 : 10)));
   for (let year = firstYear; year <= lastYear; year += every) {
     const t = new Date(year, 0, 1).getTime();
     add("line", { x1: x(t), x2: x(t), y1: T, y2: H - B, class: "gridline" });
@@ -4419,8 +4442,9 @@ let knownMetrics = null;
 // Fetches the readings for the power charts' chosen period. A day is fetched fresh every
 // time; a week or a month is heavier, so it is reused for five minutes.
 let powerCache = { key: "", at: 0, raw: null };
+let powerChoice = "24h";
 async function powerSeries(params) {
-  const choice = document.getElementById("power-range").value;
+  const choice = powerChoice;
   const now = Date.now();
   const midnight = new Date(now);
   midnight.setHours(0, 0, 0, 0);
@@ -4438,15 +4462,21 @@ async function powerSeries(params) {
   }
   return powerCache.raw;
 }
-document.getElementById("power-range")?.addEventListener("change", () => refreshCharts());
+for (const button of document.querySelectorAll("#power-range button")) {
+  button.addEventListener("click", () => {
+    powerChoice = button.dataset.range;
+    for (const other of document.querySelectorAll("#power-range button")) other.setAttribute("aria-pressed", String(other === button));
+    refreshCharts();
+  });
+}
 
 // The "right now" tiles follow Home Assistant between stored readings: the newest value of
 // each sensor is fetched every couple of seconds while the page is in view.
 let stored = null;      // the latest stored reading of every metric
 let liveValues = {};    // newer values heard since, by metric
 let liveOn = false;
-function showNow() {
-  if (!stored) return;
+const showsNow = PAGE === "overview" || PAGE === "today";
+function latestReadings() {
   const latest = { ...stored };
   for (const [name, reading] of Object.entries(liveValues)) {
     if (!latest[name] || new Date(reading.time) >= new Date(latest[name].time)) latest[name] = reading;
@@ -4462,8 +4492,13 @@ function showNow() {
     latest.rest_power = { time: latest.load_power.time,
       value: restOfHouse(latest.load_power.value, circuit?.value, latest.ev_charger_power?.value) };
   }
-  renderTiles(document.getElementById("now"), NOW_TILES, latest);
-  renderTiles(document.getElementById("usage"), installed(USAGE_TILES), latest);
+  return latest;
+}
+function showNow() {
+  if (!stored) return;
+  const latest = latestReadings();
+  if (PAGE === "overview") overviewNow(latest);
+  else renderTiles(document.getElementById("now"), [...NOW_TILES, ...installed(USAGE_TILES)], latest);
 }
 function showStatus() {
   const status = document.getElementById("status");
@@ -4477,10 +4512,10 @@ function showStatus() {
   const stale = Date.now() - newest > 5 * 60 * 1000;
   status.textContent = (stale ? "Stale: last reading " : liveOn ? "Live: " : "Updated ") +
     new Date(newest).toLocaleTimeString();
-  status.className = stale ? "stale" : "";
+  status.className = stale ? "stale" : liveOn ? "live" : "";
 }
 async function refreshLive() {
-  if (document.hidden || !stored || !onPage("now")) return;
+  if (document.hidden || !stored || !showsNow) return;
   try {
     const data = await getJson("api/live");
     liveValues = data.values;
@@ -4510,6 +4545,7 @@ function refreshEverything() {
   refreshHeadroom();
   refreshOvernight();
   refreshComfort();
+  refreshMonth();
 }
 
 // The page is refreshed in three parts, each as often as it is worth: the tiles and today's
@@ -4521,22 +4557,14 @@ function refreshEverything() {
 const sectionsSeen = new Set();
 const sectionOpen = key => !folded.has(key) && sectionsSeen.has(key);
 
-let monthAskedCount = 0;
 async function refresh() {
   const status = document.getElementById("status");
-  // Today's and the month's costs are only on the Now page; every page shows the status
-  // line, the storage note and any notice.
-  const costs = onPage("now");
-  // The month's cost is asked for alongside, but drawn when it comes: the tiles and today's
-  // cost do not wait for it.
-  const monthAsked = ++monthAskedCount;
-  const monthCost = costs
-    ? getJson("api/month" + (selectedMonth ? "?month=" + selectedMonth : "")).catch(() => null)
-    : null;
+  // Today's costs are only on the Overview and Today; every page shows the status line, the
+  // storage note and any notice.
   try {
     const [latest, today, found] = await Promise.all([
       getJson("api/latest"),
-      costs ? getJson("api/today").catch(() => null) : null,
+      showsNow ? getJson("api/today").catch(() => null) : null,
       getJson("api/setup").catch(() => null),
     ]);
     if (found) { setup = found; applyCurrency(found.currency); }
@@ -4546,7 +4574,10 @@ async function refresh() {
       : "Stored readings: " + setup.database_mb + " MB. Readings older than " +
         setup.keep_years + " years are deleted.";
     stored = latest;
-    if (costs) {
+    if (PAGE === "overview") {
+      showNow();
+      overviewToday(today);
+    } else if (showsNow) {
       document.getElementById("devices-section").hidden = !anyDevice;
       document.getElementById("usage-section").hidden = !anyDevice;
       showNow();
@@ -4554,8 +4585,6 @@ async function refresh() {
       renderToday(today);
     }
     showStatus();
-    // Not waited for: the charts below are asked for as soon as the tiles are drawn.
-    monthCost?.then(month => { if (monthAsked === monthAskedCount) renderMonth(month); });
   } catch (err) {
     status.textContent = "Can't reach the server (" + err.message + ")";
     status.className = "stale";
@@ -4609,7 +4638,7 @@ for (const label of document.querySelectorAll("form label")) {
 // only lets the page open already folded, without a flicker.
 const FOLD_KEY = "energy-tracker-folded";
 const mainEl = document.querySelector("main");
-const headings = [...mainEl.querySelectorAll("h2")];
+const headings = [...mainEl.querySelectorAll("h2:not(.plain)")];
 let folded = new Set();
 try { folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) ?? "[]")); } catch { /* no storage */ }
 
@@ -4627,6 +4656,7 @@ function sectionParts(h2) {
 // What to fetch when a section is opened, since nothing is fetched for it while folded.
 const SECTION_LOADERS = {
   "flows-heading": () => refreshCharts(), "usage-heading": () => refreshCharts(),
+  "month-title": () => refreshMonth(),
   "history-heading": () => refreshHistory(), "performance-heading": () => refreshPerformance(),
   "summary-heading": () => refreshSummary(), "years-heading": () => refreshRates(),
   "device-costs-heading": () => refreshDeviceCosts(), "roi-heading": () => refreshPayback(),
@@ -4647,6 +4677,7 @@ function setFolded(h2, fold) {
   saveLayout();
   if (wasFolded && !fold) SECTION_LOADERS[h2.dataset.key]?.();
 }
+let wanted = null;  // the section this page was opened at, by a link
 let layoutReady = false, layoutTimer = null;
 function saveLayout() {
   if (!layoutReady || isViewOnly()) return;  // a viewer's folding stays in their own browser
@@ -4662,7 +4693,8 @@ async function loadLayout() {
   try {
     const saved = await getJson("api/layout");
     if (saved.saved) {
-      for (const h2 of headings) setFolded(h2, saved.folded.includes(h2.dataset.key));
+      // A section opened by a link stays open, whatever is folded.
+      for (const h2 of headings) setFolded(h2, saved.folded.includes(h2.dataset.key) && h2 !== wanted);
       billYearsFolded = new Set(saved.bill_years);
       try { localStorage.setItem("energy-tracker-bill-years-folded", JSON.stringify(saved.bill_years)); } catch { /* no storage */ }
       if (lastBills) renderBills(lastBills);
@@ -4683,6 +4715,7 @@ for (const h2 of headings) {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
   });
 }
+wanted = headings.find(h2 => h2.id && "#" + h2.id === location.hash) ?? null;
 loadLayout();
 
 // Watch a marker just above each section (sections that start hidden have no position of
@@ -4711,12 +4744,40 @@ for (const h2 of headings) {
   nearScreen.observe(marker);
 }
 
+// Opens a section and scrolls to just below the header, however tall it is on this screen.
+// Sections above it fill in as they come near the screen and push it down, so it is kept in
+// place for a few seconds, unless the page is scrolled by hand in the meantime.
+let stopSettling = () => {};
+function goToSection(h2, smooth = true) {
+  stopSettling();
+  setFolded(h2, false);
+  const place = behavior => {
+    const header = document.querySelector("header").getBoundingClientRect().height;
+    window.scrollTo({ top: h2.getBoundingClientRect().top + window.scrollY - header - 10, behavior });
+  };
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  place(smooth && !calm ? "smooth" : "instant");
+  const watch = new ResizeObserver(() => { if (performance.now() - begun > 700 || !smooth) place("instant"); });
+  const begun = performance.now();
+  watch.observe(mainEl);
+  const byHand = ["wheel", "touchstart", "keydown", "pointerdown"];
+  const timer = setTimeout(() => stopSettling(), 6000);
+  stopSettling = () => {
+    watch.disconnect();
+    clearTimeout(timer);
+    for (const name of byHand) removeEventListener(name, stopSettling);
+    stopSettling = () => {};
+  };
+  for (const name of byHand) addEventListener(name, stopSettling, { passive: true });
+}
+
 // The Sections menu lists every heading; choosing one opens that section and scrolls to it.
 const jump = document.getElementById("jump");
 // The app's pages: key, name, address and what is on it.
 const PAGES = [
-  ["now", "Now", "./", "Live figures, today's and this month's cost, power charts"],
-  ["history", "History", "history", "Past days to years, reports, averages, performance, upgrades"],
+  ["overview", "Overview", "./", "How everything stands, at a glance"],
+  ["today", "Today", "today", "Live figures, today's cost and energy, power charts"],
+  ["history", "History", "history", "Past days to years, each month's cost, reports, averages, performance, upgrades"],
   ["devices", "Devices", "devices", "Running costs by device, the heat pump, room comfort, supply headroom, overnight charge"],
   ["money", "Money", "money", "Return on investment, income, bills, other tariffs"],
   ["settings", "Settings", "settings", "Tariff rates, notes, backup, older history"],
@@ -4731,12 +4792,7 @@ function buildJumpMenu() {
     return button;
   };
   const shown = headings.filter(h2 => h2.getClientRects().length);  // skip sections that do not apply
-  const sections = shown.map(h2 => item(h2.textContent, () => {
-    setFolded(h2, false);
-    // Stop just below the header, however tall it is on this screen.
-    const header = document.querySelector("header").getBoundingClientRect().height;
-    window.scrollTo({ top: h2.getBoundingClientRect().top + window.scrollY - header - 10, behavior: "smooth" });
-  }, "section-link" + (h2.getAttribute("aria-expanded") === "false" ? " folded" : "")));
+  const sections = shown.map(h2 => item(h2.textContent, () => goToSection(h2), "section-link" + (h2.getAttribute("aria-expanded") === "false" ? " folded" : "")));
   const pages = PAGES.flatMap(([key, label, href, about]) => {
     const link = Object.assign(document.createElement("a"), { href, textContent: label,
                                                              className: "page-link" + (key === PAGE ? " current" : "") });
@@ -4772,8 +4828,8 @@ const HELP_LINKS = [
   ["What's new", "Changes in each version", REPOSITORY + "energy_tracker/CHANGELOG.md"],
 ];
 jump?.addEventListener("toggle", () => { if (jump.open) buildJumpMenu(); });
-document.addEventListener("click", event => { if (jump.open && !jump.contains(event.target)) jump.open = false; });
-document.addEventListener("keydown", event => { if (event.key === "Escape") jump.open = false; });
+document.addEventListener("click", event => { if (jump?.open && !jump.contains(event.target)) jump.open = false; });
+document.addEventListener("keydown", event => { if (event.key === "Escape" && jump) jump.open = false; });
 
 // Fetch the currency before anything is drawn, so no figure flashes up with the wrong symbol.
 async function start() {
@@ -4783,17 +4839,26 @@ async function start() {
   const MINUTE = 60 * 1000;
   // The tiles first, so the top of the page appears before the heavier sections are asked for.
   await refresh();
-  // Opened from another page at a section (a month under Costs by year, say): go to it now
-  // the tiles above it have been drawn.
-  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" });
+  // Opened from another page at a section (from a panel on the Overview, say): go to it.
+  if (wanted) {
+    goToSection(wanted, false);
+    if (document.activeElement === wanted) wanted.blur();  // the browser outlines it, as if tabbed to
+  }
   every(10000, refresh);
   refreshNotes();
-  if (onPage("now")) setInterval(refreshLive, 2000);
+  if (showsNow) setInterval(refreshLive, 2000);
+  if (PAGE === "overview") {
+    overviewStart(every);
+    return;  // its panels have their own figures; none of the sections below are on it
+  }
+  refreshMonth();
+  every(MINUTE, () => { if (!selectedMonth) refreshMonth(); });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     refresh();
     refreshLive();
     refreshCharts();
+    refreshMonth();
   });
   refreshCharts();
   every(MINUTE, refreshCharts);

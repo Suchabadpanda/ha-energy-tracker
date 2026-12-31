@@ -6,19 +6,46 @@
 
 ## Finding your way around
 
-The app is split into five pages, linked at the top of every page:
+The app is split into six pages, linked at the top of every page (along the bottom on a phone).
+Overview is the general picture; the others are for looking further into something:
 
 | Page | What is on it |
 |---|---|
-| **Now** | Right now, Where it's going, Today, Today by device, Cost today, the month's cost, the power and consumption charts |
-| **History** | History, Monthly summary, Yearly report, Costs by year, Averages, Performance, Before and after an upgrade |
+| **Overview** | How everything stands at a glance (see below) |
+| **Today** | Right now, Cost today, Cost by device, Energy today, the power charts |
+| **History** | History, the month's cost, Monthly summary, Yearly report, Costs by year, Averages, Performance, Before and after an upgrade |
 | **Devices** | Running costs by device, Heat pump and the weather (with the estimated SCOP and heat generated), Room comfort and balance, Supply headroom, Overnight charge |
 | **Money** | Return on investment, Extra income, Bill check, Compare tariffs, Tariff switch planner |
 | **Settings** | Tariff rates, Notes, Backup and restore, Older history |
 
 Each page only loads and keeps up to date what is on it, so pages open quickly, and the live
-tiles only run while the Now page is open. All pages read the same stored readings and
+figures only run while the Overview or Today is open. All pages read the same stored readings and
 settings, so a change on one (new rates under Settings, say) shows on the others.
+
+### The Overview
+
+- **Today so far**: what today has cost, with the standing charge and after any extra income,
+  and how much less that is than at the day rate. Beside it, what is running the house at this
+  moment, live.
+- **What has powered the house today**: the average power used in each half hour, split into
+  solar, battery and grid, with the cheap-rate hours shaded. Extra cheap slots given that day
+  are shaded too. Electricity that went into the battery is not in it until the house uses it.
+  Point at the chart for the figures.
+- **This month**: its net cost so far (after extra income), each day's, and the month before.
+- **What the month's electricity went on**: each device's cost, as in Cost by device.
+- **Heat pump**: its SCOP this month, today and this year, and month by month. On the 1st it
+  shows the month before, as only days that are over count.
+- **The last 12 months**: each month's net cost. Green, below the line, earned more than it cost.
+- **Solar and battery payback**: from Return on investment.
+- **Worth a look**: a fixed price ending, published prices not coming in, grid import above
+  90% of your supply (once your main fuse is entered under Supply headroom), a battery that
+  ran out early on more than one day in five, and, if you check your bills here, no bill
+  entered for 45 days. Otherwise it says nothing needs your attention.
+
+Choose a panel's heading to open the page with its detail. Panels for equipment you don't have
+are left out.
+
+### Sections
 
 The header stays in view as you scroll. **Sections**, at the top right, lists the pages,
 with the current page's sections under it: choose one to go straight to it. Click any section
@@ -37,9 +64,10 @@ fetched for a folded section until you open it.
 
 | Part of the page | Updates |
 |---|---|
-| Right now, Where it's going | Within a couple of seconds (live) |
-| Today's energy and costs, this month's cost | Every 10 seconds |
-| Power charts | Every minute |
+| Right now | Within a couple of seconds (live) |
+| Today's energy and costs | Every 10 seconds |
+| Power charts, this month's cost | Every minute |
+| The Overview's other panels | Every 10 minutes |
 | History, extra income, rates, costs by year | Every 5 minutes |
 | Device costs | Every 10 minutes |
 | Return on investment, performance, comparison | Every 30 minutes |
@@ -57,11 +85,10 @@ Performance, more panels, and Before and after an upgrade) are worked out once a
 after midnight, and kept until something they depend on changes: saving rates or settings,
 or readings arriving late for an earlier day. So is any History period that is over;
 the current one is kept for a minute. Today's cost never waits for the heat pump's figures:
-straight after a restart or a change of settings, the **Heat pump COP today** tile is
+straight after a restart or a change of settings, the heat pump's **COP today** is
 missing for a moment and appears on a later refresh once they are ready.
 
-The Now page's tiles and today's cost are drawn as soon as they arrive; the month's cost
-follows when it comes. The month's cost by device is worked out again every five minutes
+Each panel on the Overview is drawn as soon as its figures arrive. The month's cost by device is worked out again every five minutes
 in the background, and the page is always given the last one at once. The battery's
 estimated size is worked out once a day and stored, so it is there straight after a
 restart.
@@ -86,7 +113,7 @@ background tab.
 Energy colours follow Sigenergy's own app and mean the same everywhere on the page: yellow
 for solar, purple for consumption (and the house load), lilac-blue for the grid and
 import, cyan for the battery, green for export, orange for the heat pump and blue for the
-EV charger. Each tile has a stripe in the colour of what it measures. Green and red on
+EV charger. Each figure has a mark in the colour of what it measures. Green and red on
 their own mean cheaper or better, and dearer or a problem.
 
 ## Charts
@@ -98,7 +125,7 @@ their own mean cheaper or better, and dearer or a problem.
 - **Exact values**: point at either power chart (or touch it) to mark a moment and
   list each line's value then, with whether the grid was importing or exporting and the
   battery charging or discharging. The history chart does the same for each bar.
-- **Power charts**: the selector beside **Power Metrics Chart** sets the period for both power
+- **Power charts**: the selector beside **Power** sets the period for both power
   charts: the last 24 hours, today (midnight to midnight), the last 7 days or the last 30
   days. Longer periods are averaged into wider steps, so short spikes are smoothed out, and
   they refresh every five minutes instead of every ten seconds. They can only go back as
@@ -142,7 +169,7 @@ The app's sidebar entry shows for every Home Assistant user. Anyone who isn't al
 ## Optional equipment
 
 The EV charger and smart load tiles appear only if their sensors exist in Home Assistant.
-With neither, the "Today by device" section and the breakdown chart are left out.
+With neither, the figures by device and the chart of what was using it are left out.
 
 - **Smart load**: `sensor.sigen_plant_smart_load_1_power` and
   `sensor.sigen_plant_smart_load_1_total_consumption`.
@@ -163,7 +190,7 @@ Grid power must be positive when importing, and battery power positive when char
 
 ## Live tiles
 
-**Right now** and **Where it's going** follow Home Assistant directly: when a power sensor
+**Right now** and the Overview's live figures follow Home Assistant directly: when a power sensor
 or the battery level changes, the tile shows it within a couple of seconds. The status at
 the top of the page reads **Live** while this is working. How quickly a figure moves is
 then set by how often the Sigenergy integration itself updates its sensors.
@@ -187,7 +214,7 @@ used for the plan** in the Tariff switch planner, or else the size worked out fr
   set VAT to 0. VAT is added to import and the standing charge, not to export.
 - "Saved by off-peak" is what the same import would have cost at the dearest rate, minus
   what it did cost. On half-hourly prices it is measured against each day's average price.
-- **Extra income** and **Net cost after income** tiles appear under Cost today and the month's
+- **Extra income** and **Net cost after income** lines appear under Cost today and the month's
   cost on days with extra income (Axle events and the like, from Money → Extra income).
   Net cost itself stays the electricity alone: import, standing charge and the supplier's
   export credit. An Axle event is counted once it has been measured, a few minutes after it
@@ -203,7 +230,7 @@ used for the plan** in the Tariff switch planner, or else the size worked out fr
   device** below, following the energy through the battery. A line underneath says how much
   of the period's import is still in the battery, or how much was bought before it. The
   standing charge and export credit are left out, as they belong to the house as a whole.
-- After the devices, a **split** tile divides the heat pump's cost into **Heating** and
+- Under the heat pump, its cost is also split into **Heating** and
   **Hot water**. Name the hot water cylinder's temperature sensor in the
   `hot_water_tank_entity` option and it is **measured**: whenever the tank temperature rises
   by a degree or more in half an hour, the cylinder is being reheated, and the heat pump's
@@ -211,8 +238,8 @@ used for the plan** in the Tariff switch planner, or else the size worked out fr
   water mode in `hot_water_mode_entity`: the split then follows exactly when it was heating
   the cylinder (see Estimated SCOP). Without either, or on days its
   readings do not cover, it is estimated: up to the heat pump's usual use on warm days
-  counts as hot water. The tile says which. Today by device shows the same split in kWh.
-- With the heat pump's modes set up (see Estimated SCOP), a last tile gives its estimated
+  counts as hot water. The note under it says which. Energy today shows the same split in kWh.
+- With the heat pump's modes set up (see Estimated SCOP), its note also gives the estimated
   **COP today** (so far) under Cost today, and its **SCOP** for the month under the month's
   cost, with the heating and hot water figures apart.
 
@@ -261,7 +288,7 @@ Octopus's published prices ignores the sensor.
 
 On the History page: every year's import, import cost, export credit, standing charge, net
 cost and what off-peak charging saved, with **Net cost month by month** underneath (choose a
-month to open its costs on the Now page).
+month to open its costs, further up the page).
 
 With extra income entered (Axle payments and the like), two more columns appear: **Extra
 income**, shown as a minus as it comes off, and **Net cost after income**: the net cost less that

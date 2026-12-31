@@ -3,26 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Now · Energy Tracker</title>
+<title>Energy Tracker</title>
 <link rel="stylesheet" href="app.css?v=__VERSION__">
 </head>
-<body data-page="now">
+<body data-page="overview">
 <main>
   <header>
     <h1>Energy Tracker</h1>
     <nav class="pages" aria-label="Pages">
-      <a href="./" aria-current="page">Now</a>
-      <a href="history">History</a>
-      <a href="devices">Devices</a>
-      <a href="money">Money</a>
-      <a href="settings">Settings</a>
+      <a href="./" data-page="overview" aria-current="page">Overview</a>
+      <a href="today" data-page="today">Today</a>
+      <a href="history" data-page="history">History</a>
+      <a href="devices" data-page="devices">Devices</a>
+      <a href="money" data-page="money">Money</a>
+      <a href="settings" data-page="settings">Settings</a>
     </nav>
     <div class="right">
       <div id="status">Loading…</div>
-      <details class="jump" id="jump">
-        <summary>Sections</summary>
-        <div class="jump-panel" id="jump-panel"></div>
-      </details>
     </div>
   </header>
 
@@ -33,92 +30,87 @@
     system, check that its integration is set up. For other systems, or sensors with different
     names, see "Using different sensors" in the documentation.
   </div>
-  <div id="reminders" role="status" hidden></div>
 
-  <h2>Right now</h2>
-  <div class="tiles" id="now"></div>
+  <div class="ov">
+    <section class="panel">
+      <div class="ov-top">
+        <div>
+          <h2 class="plain"><a href="today">Today so far</a></h2>
+          <div class="big" id="ov-cost">–</div>
+          <p id="ov-cost-note"></p>
+        </div>
+        <div class="ov-now">
+          <p id="ov-running"></p>
+          <div class="tiles" id="ov-flows"></div>
+        </div>
+      </div>
+      <div class="ov-strip-head">
+        <h3>What has powered the house today <span id="ov-peak"></span></h3>
+        <div class="ov-key">
+          <span class="swatch" style="--c: var(--solar)">Solar</span>
+          <span class="swatch" style="--c: var(--battery)">Battery</span>
+          <span class="swatch" style="--c: var(--grid)">Grid</span>
+        </div>
+      </div>
+      <div id="ov-strip" role="img" aria-label="Power used each half hour today, by where it came from"></div>
+      <div class="ends"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+    </section>
 
-  <h2>Where it's going</h2>
-  <div class="tiles" id="usage"></div>
+    <div class="ov-row">
+    <section class="panel broad" id="ov-month">
+      <h2 class="plain"><a href="history#month-title" id="ov-month-name">This month</a></h2>
+      <div class="big" id="ov-month-cost">–</div>
+      <p id="ov-month-note"></p>
+      <div class="plot" id="ov-days"></div>
+      <div class="ends"><span id="ov-days-first"></span><span id="ov-days-note"></span><span id="ov-days-last"></span></div>
+    </section>
 
-  <h2>Today</h2>
-  <div class="tiles" id="today"></div>
+    <section class="panel" id="ov-devices">
+      <h2 class="plain"><a href="devices" id="ov-devices-title">What it went on</a></h2>
+      <div class="device-bars" id="ov-devices-bars"></div>
+    </section>
 
-  <div id="devices-section">
-    <h2>Today by device</h2>
-    <div class="tiles" id="devices"></div>
-    <div class="hint" id="devices-hint"></div>
-  </div>
+    <section class="panel slim" id="ov-heatpump">
+      <h2 class="plain"><a href="devices#heating-heading" id="ov-heatpump-name">Heat pump</a></h2>
+      <div class="big" id="ov-scop">–</div>
+      <p id="ov-scop-note"></p>
+      <div class="plot" id="ov-scop-line"></div>
+      <div class="ends"><span id="ov-scop-first"></span><span id="ov-scop-last"></span></div>
+    </section>
 
-  <h2>Cost today</h2>
-  <div class="tiles" id="cost"></div>
-  <div class="hint" id="cost-hint"></div>
-  <div class="by-device" id="cost-devices" hidden>
-    <div class="group-title">Cost by device</div>
-    <div class="tiles" id="cost-devices-tiles"></div>
-    <div class="hint" id="cost-devices-carried"></div>
-  </div>
-
-  <div class="section-head">
-    <h2 id="month-title">Cost this month</h2>
-    <div class="nav">
-      <button type="button" id="month-prev" aria-label="Previous month">&lsaquo;</button>
-      <button type="button" id="month-next" aria-label="Next month">&rsaquo;</button>
-      <button type="button" id="month-current">This month</button>
     </div>
-  </div>
-  <div class="tiles" id="month"></div>
-  <div class="hint" id="month-hint"></div>
-  <div class="by-device" id="month-devices" hidden>
-    <div class="group-title">Cost by device</div>
-    <div class="tiles" id="month-devices-tiles"></div>
-    <div class="hint" id="month-devices-carried"></div>
-    <div class="hint">Each device pays for the electricity that actually supplied it, half hour by half hour:
-      grid power at that half hour's price, and battery power at what charging the battery cost. So a car
-      charged overnight costs the night rate, and the house run from the battery by day carries the cost of
-      charging it. Battery export is electricity stored in the battery and later sold back to the grid: what
-      it cost to store is no device's, and the payment for it is in Export credit. The standing charge and
-      export credit belong to the house as a whole and are left out. See
-      "Running costs by device" on the Devices page for earlier months. The heat pump's heating and hot water are measured from its own modes
-      (the hot_water_mode_entity option) or else the hot water tank's reheats (hot_water_tank_entity); on other
-      days, up to the heat pump's usual warm-day use counts as hot water and the rest as heating. Its COP (today)
-      and SCOP (the month) are estimates: see Estimated SCOP on the Devices page.</div>
-  </div>
 
-  <div class="filters">
-    <h2 id="flows-heading">Power Metrics Chart (kW)</h2>
-    <select id="power-range" aria-label="Period shown by the power charts">
-      <option value="24h" selected>Last 24 hours</option>
-      <option value="today">Today</option>
-      <option value="7d">Last 7 days</option>
-      <option value="30d">Last 30 days</option>
-    </select>
-  </div>
-  <div class="chart">
-    <div class="empty" id="flows-empty" hidden>No history yet. The chart fills in as readings are collected.</div>
-    <div class="plot">
-      <svg id="flows" viewBox="0 0 900 300" role="img" aria-label="Power metrics over the chosen period"></svg>
-      <div id="flows-tip" class="chart-tip" hidden></div>
-    </div>
-    <div class="legend" id="flows-legend"></div>
-  </div>
+    <div class="ov-row">
+    <section class="panel broad" id="ov-year">
+      <h2 class="plain"><a href="history#years-heading">The last 12 months</a></h2>
+      <div class="big" id="ov-year-cost">–</div>
+      <p id="ov-year-note"></p>
+      <div class="plot" id="ov-months"></div>
+      <div class="months" id="ov-months-names" aria-hidden="true"></div>
+    </section>
 
-  <div id="usage-section">
-  <h2 id="usage-heading">Consumption breakdown (kW)</h2>
-  <div class="chart">
-    <div class="empty" id="usage-empty" hidden>No history yet. The chart fills in as readings are collected.</div>
-    <div class="plot">
-      <svg id="usage-chart" viewBox="0 0 900 300" role="img" aria-label="Consumption split by heat pump, EV charger and the rest of the house"></svg>
-      <div id="usage-tip" class="chart-tip" hidden></div>
+    <section class="panel" id="ov-payback">
+      <h2 class="plain"><a href="money">Solar and battery payback</a></h2>
+      <div class="big" id="ov-saved">–</div>
+      <p id="ov-saved-note"></p>
+      <div class="progress" id="ov-paid" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Share of the system cost paid back"><div class="bar"></div></div>
+      <div class="ends"><span id="ov-paid-share"></span><span id="ov-paid-when"></span></div>
+    </section>
+
+    <section class="panel slim" id="ov-looks">
+      <h2 class="plain">Worth a look</h2>
+      <div class="ov-looks" id="ov-looks-list"><p>Checking…</p></div>
+    </section>
     </div>
-    <div class="legend" id="usage-legend"></div>
-  </div>
   </div>
 
   <footer>Built for Sigenergy solar and battery systems. Costs are estimates from the
     inverter's own counters and will differ slightly from your bill.
+    <div><a href="https://github.com/Suchabadpanda/ha-energy-tracker/blob/main/energy_tracker/DOCS.md" target="_blank" rel="noopener">User guide</a>,
+      <a href="https://github.com/Suchabadpanda/ha-energy-tracker/blob/main/energy_tracker/CHANGELOG.md" target="_blank" rel="noopener">what's new</a></div>
     <div id="storage"></div></footer>
 </main>
+<script src="overview.js?v=__VERSION__"></script>
 <script src="app.js?v=__VERSION__"></script>
 </body>
 </html>

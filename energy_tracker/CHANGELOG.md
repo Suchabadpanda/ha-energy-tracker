@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.62.0
+
+- **A front page.** The app now opens on **Overview**: what today has cost, what is running the
+  house, a chart of what has powered it today against the cheap-rate hours, this month, each
+  device's cost, the heat pump's SCOP, the last 12 months, payback, and anything worth a look.
+  Each panel opens the page with its detail.
+- **Now is called Today**, and holds today only: live figures, the cost as a list that adds up,
+  cost by device as bars, energy, and the power charts. **The month's cost has moved to
+  History**, with its month buttons. Old links to a month still work.
+- **A new look on every page**, to match the Panda Dashboard: the same typeface and slate
+  colours, light and dark. Related figures share a panel rather than each having a box. Energy
+  colours are still Sigenergy's.
+- **Better on a phone.** The pages are a bar along the bottom, and every chart is drawn
+  narrower with labels you can read.
+- **Links to a section land on it**, open it if it was folded, and stay there while the page
+  above it loads.
+- Nothing is worked out differently, and what other apps read from this one is unchanged. The
+  typeface comes with the app; nothing is loaded from the internet.
+
+The version before this is kept on GitHub as the branch `classic-0.61.0`.
+
+How to check this release: open the app. It should start on Overview, and choosing a panel's
+heading should open the page behind it.
+
 ## 0.61.0
 
 - **The Panda Dashboard can take its electricity rates from here.** `/api/tariffs` now also lists

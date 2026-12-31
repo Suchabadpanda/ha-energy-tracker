@@ -18,13 +18,13 @@ If you find it useful, you can [buy me a coffee](https://buymeacoffee.com/badpan
 
 The figures shown are made-up example data.
 
-**Live readings, today's use and running costs**
+**Overview: how everything stands, at a glance**
 
-![Live tiles, today's energy by device, and cost today and this month](docs/images/overview.png)
+![The Overview: today's cost, what is running the house, this month, each device's cost, heat pump, last 12 months and payback](docs/images/overview.png)
 
-**Power metrics and consumption breakdown, here over the last 7 days**
+**Today: live figures, costs, energy and power**
 
-![Charts of solar, consumption, grid and battery, and consumption split by device](docs/images/charts.png)
+![The Today page: live figures, today's cost, cost by device, energy, and the power charts](docs/images/charts.png)
 
 **Costs by year and month, and editable tariff rates**
 
@@ -72,12 +72,12 @@ The figures shown are made-up example data.
 
 ## What it shows
 
-Five pages, linked at the top: **Now** (live figures and today's and this month's costs),
-**History**, **Devices**, **Money** and **Settings**. Each loads only its own sections.
+Six pages. **Overview** is the general picture at a glance; the rest go into detail: **Today**
+(live figures, today's cost and energy, power charts), **History**, **Devices**, **Money** and **Settings**. Each loads only its own sections.
 
-- **Right now**: solar, house load, grid, battery power and battery charge level, following
-  Home Assistant live.
-- **Where it's going**: smart load (such as a heat pump), EV charger and the rest of the house, where those are fitted.
+- **Right now**: solar, house load, grid, battery power and battery charge level, and the
+  smart load (such as a heat pump) and EV charger where those are fitted, following Home
+  Assistant live.
 - **Running costs by device**: what the smart load, the EV charger and the rest of the house
   cost to run, by month and year.
 - **Averages**: everything per day, by month or year, with the last 30 days compared with the

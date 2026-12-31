@@ -1,0 +1,481 @@
+// The Overview: the first page, with how everything stands at a glance. Each panel opens the
+// page with its detail. Loaded before app.js, which calls overviewNow, overviewToday,
+// overviewRates and overviewStart, and whose helpers (money, getJson, renderTiles...) are used
+// here.
+const ov = id => document.getElementById("ov-" + id);
+const HALF_HOUR_MS = 30 * 60 * 1000;
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function ovSvg(width, height, label) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  if (label) { svg.setAttribute("role", "img"); svg.setAttribute("aria-label", label); }
+  svg.classList.add("bars");
+  svg.style.height = height + "px";
+  svg.add = (tag, attrs) => {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.append(node);
+    return node;
+  };
+  return svg;
+}
+
+// Pointing at a chart says what the nearest column is. `describe(i)` gives the heading and the
+// lines (label, text, colour) of column i, or null for none.
+function ovTip(box, svg, columns, describe) {
+  const tip = Object.assign(document.createElement("div"), { className: "chart-tip", hidden: true });
+  box.append(tip);
+  const show = event => {
+    const area = svg.getBoundingClientRect();
+    const i = Math.max(0, Math.min(columns - 1, Math.floor((event.clientX - area.left) / area.width * columns)));
+    const found = describe(i);
+    tip.hidden = !found;
+    if (!found) return;
+    tip.replaceChildren(
+      Object.assign(document.createElement("div"), { className: "when", textContent: found.heading }),
+      ...found.lines.map(line => {
+        const row = Object.assign(document.createElement("div"), { className: "row" });
+        row.style.setProperty("--c", line.colour ?? "transparent");
+        row.append(Object.assign(document.createElement("span"), { textContent: line.label }),
+                   Object.assign(document.createElement("strong"), { textContent: line.text }));
+        return row;
+      }));
+    const left = area.left - box.getBoundingClientRect().left + (i + 0.5) / columns * area.width;
+    const flip = (i + 0.5) / columns > 0.5;
+    tip.style.left = flip ? "" : left + 12 + "px";
+    tip.style.right = flip ? box.clientWidth - left + 12 + "px" : "";
+    tip.style.top = "0";
+  };
+  svg.style.touchAction = "pan-y";
+  for (const name of ["pointerenter", "pointermove", "pointerdown"]) svg.addEventListener(name, show);
+  for (const name of ["pointerleave", "pointercancel"]) svg.addEventListener(name, () => { tip.hidden = true; });
+}
+
+const ovWhole = value => (value < 0 ? "-" : "") + CUR + Math.round(Math.abs(value)).toLocaleString();
+const ovDate = (day, options) => new Date(day + "T00:00").toLocaleDateString([], options);
+
+// --- Right now ---------------------------------------------------------------------------
+
+// Where the house's electricity is coming from, shared out as the charts do: solar first, then
+// the battery, and the grid for what is left.
+function ovSources(solar, load, battery) {
+  const fromSolar = Math.min(Math.max(0, solar), load);
+  const fromBattery = Math.min(Math.max(0, -battery), load - fromSolar);
+  return { solar: fromSolar, battery: fromBattery, grid: Math.max(0, load - fromSolar - fromBattery) };
+}
+
+function ovRunning(sources) {
+  const total = sources.solar + sources.battery + sources.grid;
+  if (total < 0.02) return "";
+  const names = { solar: "Solar", battery: "The battery", grid: "The grid" };
+  const within = { solar: "solar", battery: "battery", grid: "grid power" };
+  const [first, second] = Object.entries(sources).sort((a, b) => b[1] - a[1]);
+  const share = second[1] / total;
+  return names[first[0]] + " is running the house" +
+    (share >= 0.35 ? ", with a lot of help from " + (second[0] === "solar" ? "solar" : "the " + second[0])
+      : share >= 0.08 ? ", with a little " + within[second[0]] : "");
+}
+
+function overviewNow(latest) {
+  const value = name => latest[name]?.value;
+  const load = value("load_power"), solar = value("pv_power"), battery = value("battery_power"), grid = value("grid_power");
+  ov("running").textContent = load == null ? "" : ovRunning(ovSources(solar ?? 0, load, battery ?? 0));
+  const soc = value("battery_soc"), made = value("pv_energy_today");
+  // What most of it is going on, when one device takes over half.
+  const parts = { [setup.smart_load_label.toLowerCase()]: setup.smart_load ? value("heat_pump_power") : 0,
+                  car: setup.ev_charger ? value("ev_charger_power") : 0 };
+  const most = Object.entries(parts).find(([, kw]) => load > 0.3 && kw > load / 2);
+  const idle = kw => Math.abs(kw) < 0.02;
+  const tile = (metric, label, color, note) => ({ metric, label, unit: "kW", abs: true, color, note: () => note });
+  renderTiles(ov("flows"), [
+    tile("load_power", "House", "var(--load)", most ? "Mostly the " + most[0] : "Using now"),
+    tile("pv_power", "Solar", "var(--solar)", made == null ? "" : made.toFixed(1) + " kWh today"),
+    tile("battery_power", "Battery", "var(--battery)", (soc == null ? "" : Math.round(soc) + "%, ") +
+      (battery == null || idle(battery) ? "idle" : battery > 0 ? "charging" : "in use")),
+    tile("grid_power", "Grid", "var(--grid)", grid == null || idle(grid) ? "Idle" : grid > 0 ? "Importing" : "Exporting"),
+  ], latest);
+}
+
+// --- Today -------------------------------------------------------------------------------
+
+let ovToday = null;
+function overviewToday(today) {
+  if (!today) return;  // not answering this time: what is shown stands
+  ovToday = today;
+  const { cost, income } = today;
+  if (!cost) {
+    ov("cost").textContent = "–";
+    ov("cost-note").textContent = "No readings yet today.";
+  } else {
+    const after = income?.extra_income_gbp > 0 && income.net_after_income_gbp != null;
+    ov("cost").textContent = money(after ? income.net_after_income_gbp : cost.net_gbp);
+    ov("cost-note").textContent = [
+      after ? "After " + money(income.extra_income_gbp) + " of extra income." : "",
+      cost.saved_gbp >= 0.01 ? money(cost.saved_gbp) + " less than at the day rate." : "",
+      cost.standing_charge_gbp ? "Includes the " + money(cost.standing_charge_gbp) + " standing charge." : "",
+    ].filter(Boolean).join(" ");
+  }
+  drawScopNote();
+}
+
+let ovRates = null, ovPower = null;
+function overviewRates(data) {
+  ovRates = data;
+  drawStrip();
+  drawLooks();
+}
+async function refreshStrip() {
+  try {
+    const now = new Date(), midnight = new Date(now);
+    midnight.setHours(0, 0, 0, 0);
+    knownMetrics ??= new Set((await getJson("api/metrics")).map(m => m.name));
+    const names = ["pv_power", "load_power", "battery_power"].filter(m => knownMetrics.has(m));
+    const hours = Math.max(1, Math.ceil((now - midnight) / 3600000));
+    ovPower = await getJson("api/series?hours=" + hours + "&" + names.map(m => "metric=" + m).join("&"));
+    drawStrip();
+  } catch { /* the ten-second refresh reports a lost connection */ }
+}
+
+// The parts of today at each price: [{ from, to, price, cheap }], times in ms. Empty where the
+// price changes through the day (published prices) or never does.
+function ovBands(midnight, end) {
+  const rates = ovRates?.periods.find(p => p.effective_from === ovRates.current_from);
+  if (!rates || rates.dynamic) return [];
+  const prices = rates.import_bands.map(b => b.p_per_kwh);
+  const cheapest = Math.min(...prices);
+  if (Math.max(...prices) === cheapest) return [];
+  const at = clock => {
+    const [h, m] = clock.split(":").map(Number);
+    if (h === 24) return end;
+    const time = new Date(midnight);
+    time.setHours(h, m, 0, 0);
+    return time.getTime();
+  };
+  const bands = rates.import_bands.map(b => ({ from: at(b.start), to: at(b.end), price: b.p_per_kwh,
+    name: b.p_per_kwh === cheapest ? "Cheap rate" : new Set(prices).size === 2 ? "Day rate" : "", cheap: b.p_per_kwh === cheapest }));
+  // Extra cheap slots given today, outside the usual hours (their price includes VAT).
+  const dear = Math.max(...prices) * (1 + (rates.vat_percent ?? 0) / 100);
+  for (const [start, price] of ovRates.recorded ?? []) {
+    const from = start * 1000;
+    if (from < midnight || from >= end || price > dear * 0.6) continue;
+    if (bands.some(b => b.cheap && from >= b.from && from < b.to)) continue;
+    bands.push({ from, to: from + HALF_HOUR_MS, cheap: true, extra: true });
+  }
+  return bands;
+}
+
+function drawStrip() {
+  if (!ovPower) return;
+  const box = document.getElementById("ov-strip");
+  if (box.querySelector(".chart-tip:not([hidden])")) return;  // being read: leave it for now
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  const next = new Date(midnight);
+  next.setDate(next.getDate() + 1);  // 23 or 25 hours on when the clocks change
+  const start = midnight.getTime(), end = next.getTime();
+  const slots = Math.round((end - start) / HALF_HOUR_MS);
+  const across = t => (t - start) / (end - start) * 100;
+
+  // Average power in each half hour, by where it came from.
+  const lookup = name => new Map((ovPower[name] ?? []).map(([t, v]) => [t, v]));
+  const solar = lookup("pv_power"), battery = lookup("battery_power");
+  const sums = Array.from({ length: slots }, () => ({ n: 0, solar: 0, battery: 0, grid: 0 }));
+  for (const [time, load] of ovPower.load_power ?? []) {
+    const slot = sums[Math.floor((new Date(time).getTime() - start) / HALF_HOUR_MS)];
+    if (!slot) continue;
+    const from = ovSources(solar.get(time) ?? 0, load, battery.get(time) ?? 0);
+    slot.n += 1;
+    for (const key of ["solar", "battery", "grid"]) slot[key] += from[key];
+  }
+  const rows = sums.map(s => s.n ? { solar: s.solar / s.n, battery: s.battery / s.n, grid: s.grid / s.n } : null);
+  const total = row => row ? row.solar + row.battery + row.grid : 0;
+  const highest = Math.max(...rows.map(total));
+  const clock = i => new Date(start + i * HALF_HOUR_MS).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  const bands = ovBands(start, end).map(b => {
+    const div = Object.assign(document.createElement("div"), { className: "band" + (b.cheap ? " cheap" : "") });
+    div.style.left = across(b.from) + "%";
+    div.style.width = across(b.to) - across(b.from) + "%";
+    if (b.extra) div.title = "Extra cheap slot";
+    else {
+      if (b.name) div.append(Object.assign(document.createElement("b"), { textContent: b.name + ", " }));
+      div.append(b.price + MINOR);
+    }
+    return div;
+  });
+  const height = 176, room = 140;
+  const svg = ovSvg(slots * 20, height);
+  const scale = room / Math.max(1, highest);
+  rows.forEach((row, i) => {
+    if (!row) return;
+    let y = height;
+    for (const key of ["solar", "battery", "grid"]) {
+      const h = row[key] * scale;
+      if (h < 0.7) continue;
+      y -= h;
+      svg.add("rect", { x: i * 20 + 2.5, y, width: 15, height: Math.max(0.7, h - (y + h < height ? 1.5 : 0)), fill: `var(--${key})` });
+    }
+  });
+  svg.add("rect", { x: 0, y: 0, width: slots * 20, height, fill: "transparent" });
+  const now = Object.assign(document.createElement("div"), { className: "now" + (across(Date.now()) > 90 ? " late" : "") });
+  now.style.left = across(Date.now()) + "%";
+  now.append(Object.assign(document.createElement("span"), { textContent: "Now" }));
+  box.replaceChildren(...bands, svg, now);
+  ovTip(box, svg, slots, i => rows[i] && {
+    heading: clock(i) + " to " + clock(i + 1),
+    lines: [["Solar", "solar"], ["Battery", "battery"], ["Grid", "grid"]].filter(([, k]) => rows[i][k] >= 0.005)
+      .map(([label, k]) => ({ label, text: rows[i][k].toFixed(2) + " kW", colour: `var(--${k})` })),
+  });
+  const peak = rows.findIndex(row => row && total(row) === highest);
+  ov("peak").textContent = highest > 0 ? "Highest " + highest.toFixed(1) + " kW at " + clock(peak) : "";
+  const sum = key => rows.reduce((all, row) => all + (row?.[key] ?? 0) / 2, 0).toFixed(1) + " kWh";
+  box.setAttribute("aria-label", "Power used each half hour today, by where it came from: " + sum("grid") + " from the grid, " +
+    sum("battery") + " from the battery and " + sum("solar") + " straight from solar");
+}
+
+// --- This month --------------------------------------------------------------------------
+
+let ovYears = null;
+const ovMonths = () => (ovYears?.years ?? []).flatMap(y => y.months).filter(m => m.cost);
+
+async function refreshOvMonth() {
+  const [month, days] = await Promise.all([
+    getJson("api/month").catch(() => null), getJson("api/history?period=month").catch(() => null)]);
+  if (month) drawMonth(month);
+  if (month?.cost && days) drawDays(month, days);
+}
+
+let ovMonth = null;
+function drawMonth(month) {
+  ovMonth = month;
+  const name = month.month.split(" ")[0];
+  const { cost, income } = month;
+  ov("month-name").textContent = name;
+  const after = income?.extra_income_gbp > 0 && income.net_after_income_gbp != null;
+  ov("month-cost").textContent = cost ? money(after ? income.net_after_income_gbp : cost.net_gbp) : "–";
+  const before = ovMonths().find(m => m.key === month.previous);
+  ov("month-note").textContent = !cost ? "No readings yet this month." : [
+    after ? "Net cost so far, after " + money(income.extra_income_gbp) + " of extra income." : "Net cost so far.",
+    before ? ovDate(before.key + "-01", { month: "long" }) + " was " + money(before.total_gbp) + "." : "",
+  ].filter(Boolean).join(" ");
+
+  const split = month.by_device;
+  ov("devices").hidden = !split;
+  if (!split) return;
+  ov("devices-title").textContent = "What " + name + "’s electricity went on";
+  const names = { ...deviceNames(split), ev_charger: "Car", rest: "House" };
+  ov("devices-bars").replaceChildren(...Object.entries(split.parts).sort((a, b) => b[1].gbp - a[1].gbp).map(([key, part]) =>
+    deviceBar(names[key], DEVICE_COLOURS[key], money(part.gbp), part.share_percent,
+              part.kwh.toFixed(part.kwh < 100 ? 1 : 0) + " kWh, " + part.share_percent + "%")));
+}
+
+// Each day's net cost: import less export, and the day's standing charge.
+function drawDays(month, data) {
+  const standing = month.cost.standing_charge_days ? month.cost.standing_charge_gbp / month.cost.standing_charge_days : 0;
+  const now = Date.now();
+  const days = data.rows.map(r => ({
+    day: r.start, net: new Date(r.start) > now || r.import_cost_gbp == null ? null
+      : r.import_cost_gbp - (r.export_credit_gbp ?? 0) + standing }));
+  const known = days.filter(d => d.net !== null);
+  const box = ov("days");
+  if (!known.length) { box.replaceChildren(); return; }
+  const top = Math.max(0, ...known.map(d => d.net)), low = Math.min(0, ...known.map(d => d.net));
+  const height = 84, scale = height / Math.max(0.01, top - low);
+  const label = (d, options = { day: "numeric", month: "short" }) => new Date(d.day).toLocaleDateString([], options);
+  const over = known.filter(d => !sameDay(new Date(d.day), new Date()));  // days that are over
+  const dearest = over.length > 1 ? over.reduce((a, b) => (b.net > a.net ? b : a)) : null;
+  const svg = ovSvg(days.length * 12, height, "Net cost each day" +
+    (dearest ? ", dearest on " + label(dearest) + " at " + money(dearest.net) : ""));
+  days.forEach((d, i) => {
+    if (d.net === null) return;
+    const h = Math.max(1, Math.abs(d.net) * scale);
+    svg.add("rect", { x: i * 12 + 1.5, width: 9, y: d.net >= 0 ? top * scale - h : top * scale, height: h, rx: 1.5,
+                      fill: d === dearest ? "var(--text)" : d.net < 0 ? "var(--export)" : "var(--bar)" });
+  });
+  svg.add("rect", { x: 0, y: 0, width: days.length * 12, height, fill: "transparent" });
+  box.replaceChildren(svg);
+  ovTip(box, svg, days.length, i => days[i].net === null ? null : {
+    heading: label(days[i], { weekday: "short", day: "numeric", month: "short" }), lines: [{ label: "Net cost", text: money(days[i].net) }] });
+  ov("days-first").textContent = label(days[0]);
+  ov("days-last").textContent = label(days[days.length - 1], { day: "numeric" });
+  ov("days-note").textContent = dearest ? "Dearest " + money(dearest.net) + " on " + label(dearest) : "";
+}
+
+// --- The last 12 months ------------------------------------------------------------------
+
+async function refreshOvYear() {
+  const years = await getJson("api/years").catch(() => null);
+  if (!years) return;
+  ovYears = years;
+  if (ovMonth) drawMonth(ovMonth);  // it names the month before
+  const months = ovMonths().slice(-12);
+  if (!months.length) {
+    ov("year-note").textContent = "No whole months yet.";
+    return;
+  }
+  const net = months.map(m => m.total_gbp ?? m.cost.net_gbp);
+  const income = months.some(m => m.extra_income_gbp > 0);
+  const sum = net.reduce((a, b) => a + b, 0), earning = net.filter(v => v < 0).length;
+  ov("year").querySelector("a").textContent = months.length === 12 ? "The last 12 months" : "So far";
+  ov("year-cost").textContent = money(sum);
+  ov("year-note").textContent = "Net cost" + (income ? " after extra income. " : ". ") +
+    (earning === 1 ? "One month earned more than it cost." : earning ? earning + " months earned more than they cost." : "");
+  const height = 120, top = Math.max(0, ...net), low = Math.min(0, ...net);
+  const scale = height / Math.max(0.01, top - low), zero = top * scale;
+  const name = (m, options) => ovDate(m.key + "-01", options);
+  const svg = ovSvg(480, height, "Net cost by month: " +
+    months.map((m, i) => name(m, { month: "short" }) + " " + money(net[i])).join(", "));
+  // A short history is drawn from the left, at the same width as a full year's.
+  net.forEach((v, i) => {
+    const h = Math.max(1, Math.abs(v) * scale);
+    svg.add("rect", { x: i * 40 + 5, width: 30, y: v >= 0 ? zero - h : zero, height: h, rx: 2,
+                      fill: v < 0 ? "var(--export)" : "var(--bar-strong)" });
+  });
+  svg.add("line", { x1: 0, x2: 480, y1: zero, y2: zero, stroke: "var(--bar)", "stroke-width": 1 });
+  svg.add("rect", { x: 0, y: 0, width: 480, height, fill: "transparent" });
+  ov("months").replaceChildren(svg);
+  ovTip(ov("months"), svg, 12, i => months[i] && {
+    heading: name(months[i], { month: "long", year: "numeric" }), lines: [{ label: "Net cost", text: money(net[i]) }] });
+  ov("months-names").replaceChildren(...months.map(m =>
+    Object.assign(document.createElement("span"), { textContent: name(m, { month: "narrow" }) })));
+}
+
+// --- Heat pump ---------------------------------------------------------------------------
+
+let ovHeat = null;
+function drawScopNote() {
+  if (!ovHeat) return;
+  const shown = ovHeat.this_month;
+  const today = ovToday?.by_device?.parts?.heat_pump?.efficiency?.scop;
+  const also = [today != null ? today.toFixed(2) + " so far today" : "",
+                ovHeat.this_year?.scop != null ? ovHeat.this_year.scop.toFixed(2) + " for " + ovHeat.this_year.name : ""].filter(Boolean);
+  ov("scop-note").textContent = "SCOP in " + ovDate(shown.name + "-01", { month: "long" }) + "." +
+    (also.length ? " " + also.join(", ") + "." : "");
+}
+async function refreshOvHeat() {
+  const data = await getJson("api/heating").catch(() => null);
+  if (!data) return;
+  const found = data.efficiency;
+  const months = (found?.months ?? []).filter(m => m.scop != null).slice(-12);
+  ov("heatpump").hidden = !found?.has_data || !months.length;
+  if (ov("heatpump").hidden) return;
+  ovHeat = { ...found, months };
+  ov("heatpump-name").textContent = data.smart_load_label || "Heat pump";
+  const shown = found.this_month?.scop != null ? found.this_month : months.at(-1);
+  ovHeat.this_month = shown;
+  ov("scop").textContent = shown.scop.toFixed(2);
+  drawScopNote();
+  const month = (m, options = { month: "short" }) => ovDate(m.name + "-01", options);
+  const box = ov("scop-line");
+  if (months.length < 2) { box.replaceChildren(); return; }
+  const values = months.map(m => m.scop), top = Math.max(...values), low = Math.min(...values);
+  const height = 84, y = v => 4 + (top - v) / Math.max(0.2, top - low) * (height - 8);
+  const x = i => (i + 0.5) * 240 / months.length;
+  const svg = ovSvg(240, height, "SCOP by month: " + months.map(m => month(m) + " " + m.scop.toFixed(2)).join(", "));
+  svg.add("polyline", { points: values.map((v, i) => x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" "), fill: "none",
+                        stroke: "var(--heatpump)", "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": "round",
+                        "vector-effect": "non-scaling-stroke" });
+  svg.add("rect", { x: 0, y: 0, width: 240, height, fill: "transparent" });
+  box.replaceChildren(svg);
+  ovTip(box, svg, months.length, i => ({
+    heading: month(months[i], { month: "long", year: "numeric" }), lines: [{ label: "SCOP", text: months[i].scop.toFixed(2) }] }));
+  ov("scop-first").textContent = month(months[0]) + " " + values[0].toFixed(2);
+  ov("scop-last").textContent = month(months.at(-1)) + " " + values.at(-1).toFixed(2);
+}
+
+// --- Payback -----------------------------------------------------------------------------
+
+async function refreshOvPayback() {
+  const data = await getJson("api/roi").catch(() => null);
+  if (!data) return;
+  const p = data.payback;
+  const ready = data.configured && p?.has_data;
+  ov("paid").hidden = !ready;
+  if (!ready) {
+    ov("saved").textContent = "–";
+    ov("saved-note").textContent = data.configured ? "Works itself out after the first whole day of readings."
+      : "Enter what the system cost, on the Money page, to see when it pays for itself.";
+    return;
+  }
+  ov("saved").textContent = ovWhole(p.saved_gbp);
+  ov("saved-note").textContent = "saved so far, of the " + ovWhole(data.total_cost_gbp) + " it cost";
+  ov("paid").firstElementChild.style.width = Math.max(0, Math.min(100, p.percent)) + "%";
+  ov("paid").setAttribute("aria-valuenow", String(Math.round(p.percent)));
+  ov("paid-share").textContent = p.percent + "% paid back";
+  const month = p.break_even && ovDate(p.break_even, { month: "long", year: "numeric" });
+  ov("paid-when").textContent = p.already_reached ? "Paid off in " + month
+    : month ? "Paid off about " + month : "";
+}
+
+// --- Worth a look ------------------------------------------------------------------------
+
+let ovNight = null, ovSupply = null, ovBills = null, ovLooksAsked = false;
+function drawLooks() {
+  if (!ovLooksAsked || !ovRates) return;
+  const found = [];
+  const add = (href, heading, text) => found.push({ href, heading, text });
+  for (const r of ovRates.reminders ?? []) {
+    if (r.kind === "fixed_ending") {
+      add("settings", "Fixed price ends " + (r.days === 0 ? "today" : r.days === 1 ? "tomorrow" : "in " + r.days + " days"),
+          r.tariff + ", on " + dayText(r.date) + ". Enter the rates that follow.");
+    } else if (r.kind === "fixed_ended") {
+      add("settings", "Fixed price has ended", r.tariff + " ended on " + dayText(r.date) + ". Enter the new rates.");
+    } else add("settings", "Published prices not coming in", reminderText(r));
+  }
+  if (ovSupply?.supply_kw && ovSupply.highest_percent >= 90) {
+    add("devices#headroom-heading", "Grid import reached " + ovSupply.highest_import_kw.toFixed(1) + " kW",
+        ovSupply.highest_percent + "% of what your supply can carry.");
+  }
+  const night = ovNight?.has_data ? ovNight.summary : null;
+  if (night && night.short_days > night.days / 5 && night.extra_cost_gbp >= 1) {
+    add("devices#overnight-heading", "Battery ran out early on " + night.short_days + " of " + night.days + " days",
+        "Buying the rest at a dearer rate cost " + money(night.extra_cost_gbp) + " more.");
+  }
+  // Only for someone who checks their bills: a nudge once one is due.
+  const lastBill = (ovBills?.bills ?? []).map(b => b.last_day).sort().at(-1);
+  if (lastBill && Date.now() - new Date(lastBill + "T00:00") > 45 * 24 * 3600 * 1000) {
+    add("money#bills-heading", "No bill checked since " + dayText(lastBill), "Add the latest to compare it with these costs.");
+  }
+  ov("looks-list").replaceChildren(...(found.length ? found.slice(0, 4).map(item => {
+    const link = Object.assign(document.createElement("a"), { href: item.href });
+    link.append(Object.assign(document.createElement("strong"), { textContent: item.heading }), item.text);
+    return link;
+  }) : [Object.assign(document.createElement("p"), { textContent: "Nothing needs your attention." })]));
+}
+async function refreshOvLooks() {
+  const ask = path => getJson(path).catch(() => null);
+  const [night, supply, listed] = await Promise.all([ask("api/overnight"), ask("api/headroom"), ask("api/bills")]);
+  ovNight = night ?? ovNight;
+  ovSupply = supply ?? ovSupply;
+  ovBills = listed ?? ovBills;
+  ovLooksAsked = true;
+  drawLooks();
+}
+
+// --- Keeping it up to date ------------------------------------------------------------------
+
+// The live figures and today's cost come with app.js's own refresh, every few seconds; the
+// panels here change slowly. Each is drawn as it arrives, so one that is slow holds up nothing.
+function overviewStart(every) {
+  const MINUTE = 60 * 1000;
+  const slow = () => { refreshRates(); refreshOvYear(); refreshOvHeat(); refreshOvPayback(); refreshOvLooks(); };
+  refreshStrip();
+  refreshOvMonth();
+  slow();
+  every(MINUTE, refreshStrip);
+  every(MINUTE, refreshOvMonth);
+  every(10 * MINUTE, slow);
+  let last = Date.now();
+  every(MINUTE, () => { last = Date.now(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    refresh();
+    refreshLive();
+    refreshStrip();
+    refreshOvMonth();
+    if (Date.now() - last > 10 * MINUTE) slow();
+    last = Date.now();
+  });
+}

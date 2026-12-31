@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Today · Energy Tracker</title>
+<link rel="stylesheet" href="app.css?v=__VERSION__">
+</head>
+<body data-page="today">
+<main>
+  <header>
+    <h1>Energy Tracker</h1>
+    <nav class="pages" aria-label="Pages">
+      <a href="./" data-page="overview">Overview</a>
+      <a href="today" data-page="today" aria-current="page">Today</a>
+      <a href="history" data-page="history">History</a>
+      <a href="devices" data-page="devices">Devices</a>
+      <a href="money" data-page="money">Money</a>
+      <a href="settings" data-page="settings">Settings</a>
+    </nav>
+    <div class="right">
+      <div id="status">Loading…</div>
+      <details class="jump" id="jump">
+        <summary>Sections</summary>
+        <div class="jump-panel" id="jump-panel"></div>
+      </details>
+    </div>
+  </header>
+
+  <div id="notice" role="alert" hidden>
+    <strong>No Sigenergy sensors were found in Home Assistant.</strong>
+    This app is built for Sigenergy solar and battery systems and reads the sensors created
+    by the Sigenergy integration, so it has nothing to show yet. If you have a Sigenergy
+    system, check that its integration is set up. For other systems, or sensors with different
+    names, see "Using different sensors" in the documentation.
+  </div>
+  <div id="reminders" role="status" hidden></div>
+
+  <div class="panel">
+    <h2>Right now</h2>
+    <div class="tiles" id="now"></div>
+  </div>
+
+  <div class="columns">
+    <div class="panel">
+      <h2>Cost today</h2>
+      <div class="cost-lines" id="cost"></div>
+      <div class="hint" id="cost-hint"></div>
+    </div>
+    <div class="panel" id="cost-devices" hidden>
+      <h2>Cost by device</h2>
+      <div class="device-bars" id="cost-devices-bars"></div>
+      <div class="hint" id="cost-devices-carried"></div>
+    </div>
+    <div class="panel">
+      <h2>Energy today</h2>
+      <div class="tiles" id="today"></div>
+      <div id="devices-section">
+        <h3 style="margin: 20px 0 12px; padding-top: 16px; border-top: 1px solid var(--line);">By device</h3>
+        <div class="tiles" id="devices"></div>
+        <div class="hint" id="devices-hint"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="filters">
+      <h2 id="flows-heading">Power</h2>
+      <div class="segmented" id="power-range" role="group" aria-label="Period shown by the power charts">
+        <button type="button" data-range="24h" aria-pressed="true">24 hours</button>
+        <button type="button" data-range="today" aria-pressed="false">Today</button>
+        <button type="button" data-range="7d" aria-pressed="false">7 days</button>
+        <button type="button" data-range="30d" aria-pressed="false">30 days</button>
+      </div>
+    </div>
+    <div class="empty" id="flows-empty" hidden>No history yet. The chart fills in as readings are collected.</div>
+    <div class="plot">
+      <svg id="flows" viewBox="0 0 900 300" role="img" aria-label="Solar, consumption, grid and battery power over the chosen period, in kW"></svg>
+      <div id="flows-tip" class="chart-tip" hidden></div>
+    </div>
+    <div class="legend" id="flows-legend"></div>
+  </div>
+
+  <div class="panel" id="usage-section">
+    <h2 id="usage-heading">What was using it</h2>
+    <div class="empty" id="usage-empty" hidden>No history yet. The chart fills in as readings are collected.</div>
+    <div class="plot">
+      <svg id="usage-chart" viewBox="0 0 900 300" role="img" aria-label="Consumption split by heat pump, EV charger and the rest of the house, in kW, over the same period as the power chart"></svg>
+      <div id="usage-tip" class="chart-tip" hidden></div>
+    </div>
+    <div class="legend" id="usage-legend"></div>
+  </div>
+
+  <footer>Built for Sigenergy solar and battery systems. Costs are estimates from the
+    inverter's own counters and will differ slightly from your bill.
+    <div id="storage"></div></footer>
+</main>
+<script src="app.js?v=__VERSION__"></script>
+</body>
+</html>

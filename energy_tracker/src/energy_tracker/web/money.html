@@ -11,11 +11,12 @@
   <header>
     <h1>Energy Tracker</h1>
     <nav class="pages" aria-label="Pages">
-      <a href="./">Now</a>
-      <a href="history">History</a>
-      <a href="devices">Devices</a>
-      <a href="money" aria-current="page">Money</a>
-      <a href="settings">Settings</a>
+      <a href="./" data-page="overview">Overview</a>
+      <a href="today" data-page="today">Today</a>
+      <a href="history" data-page="history">History</a>
+      <a href="devices" data-page="devices">Devices</a>
+      <a href="money" data-page="money" aria-current="page">Money</a>
+      <a href="settings" data-page="settings">Settings</a>
     </nav>
     <div class="right">
       <div id="status">Loading…</div>
@@ -43,7 +44,7 @@
     </div>
     <div class="progress-labels"><span id="roi-progress-done"></span><span id="roi-progress-left"></span></div>
   </div>
-  <div class="chart" style="margin-top: 12px;">
+  <div class="chart" style="margin-top: 16px;">
     <div class="empty" id="roi-empty">Enter what the system cost below to see how much of it
       has been paid back and when it should break even.</div>
     <svg id="roi-chart" viewBox="0 0 900 300" role="img"
@@ -256,7 +257,7 @@
     <div class="empty" id="planner-empty">Add a tariff under Compare tariffs to plan a switch to it.</div>
     <div id="planner-body" hidden>
       <div class="rate-fix" id="planner-advice"></div>
-      <div class="table-scroll" style="margin-top: 12px;">
+      <div class="table-scroll" style="margin-top: 16px;">
         <table>
           <thead><tr><th>Month</th><th class="num">You paid</th><th class="num">As it happened</th>
             <th class="num">Charging moved</th><th class="num">Planned charging</th>

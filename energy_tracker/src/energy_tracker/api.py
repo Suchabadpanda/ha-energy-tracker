@@ -151,7 +151,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.61.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.62.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -204,13 +204,14 @@ def counter_samples(
 # The dashboard's pages, by address. Each holds some of the sections; they share one
 # stylesheet and one script.
 PAGES = {
-    "": "now",
+    "": "overview",
+    "today": "today",
     "history": "history",
     "devices": "devices",
     "money": "money",
     "settings": "settings",
 }
-PAGE_FILES = {"now": "index.html"}
+PAGE_FILES = {"overview": "index.html"}
 # When each page was last opened, so the figures it shows are only kept ready while it is in
 # use (see keep_figures_ready).
 page_opened: dict[str, float] = {}
@@ -253,7 +254,7 @@ def page(key: str) -> Response:
 
 @app.get("/", include_in_schema=False)
 def dashboard() -> Response:
-    return page("now")
+    return page("overview")
 
 
 @app.get("/healthz")
@@ -931,7 +932,7 @@ def _month_by_device(start: datetime) -> dict | None:
 
 
 def this_month_by_device() -> dict | None:
-    """The current month's cost by device: kept ready for the Now page."""
+    """The current month's cost by device: kept ready for the Overview and History."""
     return month_by_device(month_key(local_midnight(datetime.now(UTC), local_timezone())))
 
 
@@ -1145,7 +1146,13 @@ def keep_figures_ready(stop: threading.Event) -> None:
         # The heat pump's split and COP: always kept ready, as the Panda Dashboard asks
         # for it (through ingress, with a time limit) even when this page is never opened
         ("", heat_pump_and_weather, (), False),
-        ("now", this_month_by_device, (), False),
+        ("overview", this_month_by_device, (), False),
+        ("overview", years, (), True),
+        ("overview", payback_figures, (), True),
+        ("overview", overnight_charge, ("30d",), True),
+        ("overview", supply_headroom, (None,), True),
+        ("overview", bills, (), True),
+        ("history", this_month_by_device, (), False),
         ("history", device_days, (), False),  # History's cost by device
         ("history", years, (), True),
         ("history", monthly_summary, (None,), True),
@@ -3468,7 +3475,18 @@ async def import_older_history(
 
 
 # Last, so it never hides another address.
-@lru_cache(maxsize=4)
+SHARED_FILES = {
+    "app.css": "text/css",
+    "app.js": "text/javascript",
+    "overview.js": "text/javascript",
+    "barlow-400.woff2": "font/woff2",
+    "barlow-500.woff2": "font/woff2",
+    "barlow-600.woff2": "font/woff2",
+    "barlow-semi-condensed-600.woff2": "font/woff2",
+}
+
+
+@lru_cache(maxsize=len(SHARED_FILES))
 def packed(name: str) -> tuple[bytes, bytes]:
     """A shared file, and the same compressed once, so it is not compressed afresh for
     every visit (the script is around 200 KB)."""
@@ -3478,11 +3496,15 @@ def packed(name: str) -> tuple[bytes, bytes]:
 
 @app.get("/{name}", include_in_schema=False)
 def other_page(name: str, request: Request) -> Response:
-    if name in ("app.css", "app.js"):
+    if name in SHARED_FILES:
         raw, small = packed(name)
-        compressed = "gzip" in request.headers.get("accept-encoding", "")
+        # Fonts are compressed already.
+        compressed = not name.endswith(".woff2") and "gzip" in request.headers.get(
+            "accept-encoding", ""
+        )
         headers = {
-            # Named with the version (?v=), so it can be kept until the app is updated.
+            # Named with the version (?v=), so a browser can keep it until an update.
+            # The fonts are not: they never change under the same name.
             "Cache-Control": "public, max-age=31536000, immutable",
             "Vary": "Accept-Encoding",
         }
@@ -3490,7 +3512,7 @@ def other_page(name: str, request: Request) -> Response:
             headers["Content-Encoding"] = "gzip"
         return Response(
             small if compressed else raw,
-            media_type="text/css" if name.endswith(".css") else "text/javascript",
+            media_type=SHARED_FILES[name],
             headers=headers,
         )
     if name not in PAGES or not name:
