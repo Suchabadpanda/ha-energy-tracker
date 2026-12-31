@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.61.0
+
+- **The Panda Dashboard can take its electricity rates from here.** `/api/tariffs` now also lists
+  the past half hours whose recorded price was not the tariff's usual one (an extra cheap
+  charging slot), so the dashboard prices them as they were charged. Enter a rate change here
+  only: Panda 0.3.174 and later follows it. Nothing changes on this app's own pages.
+
 ## 0.60.0
 
 - **A new half-hour price no longer empties every worked-out figure.** With a Home Assistant

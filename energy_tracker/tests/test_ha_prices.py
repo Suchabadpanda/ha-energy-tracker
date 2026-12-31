@@ -124,3 +124,39 @@ def test_old_history_is_not_asked_for_beyond_the_recorder(tmp_path):
         ha_prices.refresh(db, client, ENTITY, NOW, NOW - timedelta(days=400))
     start = datetime.fromisoformat(asked[0].removeprefix("/api/history/period/"))
     assert NOW - start <= timedelta(days=ha_prices.HISTORY_DAYS)
+
+
+def test_the_tariff_list_gives_the_half_hours_that_were_not_at_the_usual_price():
+    from fastapi.testclient import TestClient
+
+    from energy_tracker import api
+
+    client = TestClient(api.app)
+    body = {
+        "name": "Time of use",
+        "effective_from": "2020-01-01",
+        "export_p_per_kwh": 6,
+        "standing_charge_p_per_day": 57.14,
+        "vat_percent": 5,
+        "import_bands": [
+            {"start": "00:00", "end": "06:00", "p_per_kwh": 10},
+            {"start": "06:00", "end": "24:00", "p_per_kwh": 30},
+        ],
+    }
+    assert client.post("/api/tariffs", json=body).json()["recorded"] == []
+    zone = api.local_timezone()
+    noon = datetime.now(zone).replace(hour=12, minute=0, second=0, microsecond=0)
+    noon -= timedelta(days=2)
+    night = noon.replace(hour=3)
+    at = [int(noon.timestamp()), int(noon.timestamp()) + 1800, int(night.timestamp())]
+    ahead = int(datetime.now(UTC).timestamp()) // 1800 * 1800 + 7200
+    prices.ha_source = ha_prices.source_for(ENTITY)
+    try:
+        # A cheap slot at noon, then the usual price (with VAT), a usual night, one planned.
+        rows = [(at[0], 10.5), (at[1], 31.5), (at[2], 10.5), (ahead, 1.0)]
+        api.database().save_slot_prices(prices.ha_source, rows)
+        prices.forget()
+        assert client.get("/api/tariffs").json()["recorded"] == [[at[0], 10.5]]
+    finally:
+        prices.ha_source = ""
+        prices.forget()

@@ -151,7 +151,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.60.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.61.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -1374,8 +1374,29 @@ def list_tariffs() -> dict:
     return {
         "current_from": current.on(today_local).effective_from,
         "periods": [tariff_json(p) for p in current.periods],
+        "recorded": recorded_exceptions(current, datetime.now(UTC)),
         "reminders": reminders(current, today_local),
     }
+
+
+def recorded_exceptions(current: Schedule, now: datetime) -> list[list]:
+    """The half hours whose recorded price was not the tariff's own for that time of day, such
+    as an extra cheap charging slot: [start in seconds since 1970, pence with VAT]. With the
+    periods, that is what every past half hour cost (the Panda Dashboard prices from it)."""
+    if not prices.ha_source:
+        return []
+    zone = local_timezone()
+    found = []
+    for start, pence in sorted(prices.slot_prices(database(), prices.ha_source).items()):
+        if start > now.timestamp():
+            break
+        local = datetime.fromtimestamp(start, zone)
+        tariff = current.on(local.date())
+        if tariff.dynamic:
+            continue
+        if abs(tariff.band_at(local).p_per_kwh * tariff.vat_multiplier - pence) > 0.01:
+            found.append([start, pence])
+    return found
 
 
 REMIND_DAYS = 30
