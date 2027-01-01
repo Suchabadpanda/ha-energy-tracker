@@ -84,16 +84,16 @@
 
     <div class="ov-row">
     <section class="panel broad" id="ov-year">
-      <h2 class="plain"><a href="history#years-heading" id="ov-year-title">This year</a></h2>
-      <div class="ov-pick">
-        <div class="big" id="ov-year-cost">–</div>
+      <div class="ov-head">
+        <h2 class="plain" aria-live="polite"><a href="history#years-heading" id="ov-year-title">This year</a></h2>
         <div class="nav" id="ov-year-pick" role="group" aria-label="Year shown" hidden>
           <button type="button" aria-label="Earlier year">&lsaquo;</button>
-          <span aria-live="polite"></span>
           <button type="button" aria-label="Later year">&rsaquo;</button>
         </div>
       </div>
+      <div class="big" id="ov-year-cost">–</div>
       <p id="ov-year-note"></p>
+      <div class="ov-sum" id="ov-year-sum"></div>
       <div class="plot" id="ov-months"></div>
       <div class="months" id="ov-months-names" aria-hidden="true"></div>
     </section>
@@ -107,18 +107,17 @@
     </section>
 
     <section class="panel slim" id="ov-used">
-      <h2 class="plain"><a href="devices#device-costs-heading" id="ov-used-title">Used this year</a></h2>
-      <div class="ov-pick">
-        <div class="big"><span id="ov-used-total">–</span> <small>kWh</small></div>
+      <div class="ov-head">
+        <h2 class="plain" aria-live="polite"><a href="devices#device-costs-heading" id="ov-used-title">Used this year</a></h2>
         <div class="nav" id="ov-used-pick" role="group" aria-label="Year shown" hidden>
           <button type="button" aria-label="Earlier year">&lsaquo;</button>
-          <span aria-live="polite"></span>
           <button type="button" aria-label="Later year">&rsaquo;</button>
         </div>
       </div>
+      <div class="big"><span id="ov-used-total">–</span> <small>kWh</small></div>
+      <p class="ov-second"><strong id="ov-used-cost">–</strong> cost of electricity used</p>
       <p id="ov-used-note"></p>
       <div class="device-bars" id="ov-used-bars"></div>
-      <div class="cost-lines" id="ov-used-costs"></div>
     </section>
     </div>
   </div>

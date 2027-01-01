@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.65.1
+
+- **Overview, tidier year panels.** Under **Used in a year**'s total is now what it cost. The
+  import has moved to **Cost in a year**, which shows how the net cost is made up: imported,
+  exported, standing charge and extra income.
+- The arrows that change the year are beside each panel's heading.
+- No figure changes.
+
+How to check this release: on the Overview, step **Cost in 2027** back to 2026. The lines above
+the chart should add up to the net cost, and match 2026 in **Costs by year**, on the History page.
+
 ## 0.65.0
 
 - **Self-sufficiency counts what you export.** It is now the share of what you used that your

@@ -324,7 +324,6 @@ function ovYearPicker(box, redraw) {
     years = found;
     const year = shown();
     box.hidden = years.length < 2;
-    box.querySelector("span").textContent = year ?? "";
     earlier.disabled = year === years[0];
     later.disabled = year === years.at(-1);
     return year;
@@ -339,7 +338,6 @@ async function refreshOvYear() {
   ovYears = years;
   if (ovMonth) drawMonth(ovMonth);  // it names the month before
   drawOvYear();
-  if (ovUsed) drawOvUsed();  // it gives the year's import
 }
 const ovCostYear = ovYearPicker(ov("year-pick"), drawOvYear);
 function drawOvYear() {
@@ -349,7 +347,7 @@ function drawOvYear() {
     ov("year-note").textContent = "No readings yet.";
     return;
   }
-  const months = counted.find(y => y.year === year).months;  // all twelve, January first
+  const shown = counted.find(y => y.year === year), months = shown.months;  // all twelve, January first
   const net = months.map(m => m.cost ? m.total_gbp ?? m.cost.net_gbp : null);
   const known = net.filter(v => v !== null);
   const income = months.some(m => m.extra_income_gbp > 0);
@@ -361,6 +359,17 @@ function drawOvYear() {
     ? since.toLocaleDateString([], { day: "numeric", month: "long" }) : "";
   ov("year-title").textContent = "Cost in " + year;
   ov("year-cost").textContent = money(known.reduce((a, b) => a + b, 0));
+  // How the net cost is made up, as in Costs by year on the History page. With a battery that
+  // sells some back, more can be imported than was used.
+  const kWh = v => Math.round(v).toLocaleString() + " kWh", { cost } = shown;
+  ov("year-sum").replaceChildren(...[
+    ["Imported", kWh(cost.import_kwh), cost.import_gbp, true],
+    ["Exported", kWh(cost.export_kwh), -cost.export_credit_gbp, cost.export_kwh >= 0.5],
+    ["Standing charge", "", cost.standing_charge_gbp, cost.standing_charge_gbp > 0],
+    ["Extra income", "", -shown.extra_income_gbp, shown.extra_income_gbp > 0],
+  ].filter(([, , , any]) => any).flatMap(([name, amount, gbp]) =>
+    [["name" + (amount ? "" : " alone"), name], ...(amount ? [["kwh", amount]] : []), ["gbp", money(gbp)]])
+    .map(([className, textContent]) => Object.assign(document.createElement("span"), { className, textContent })));
   ov("year-note").textContent = [
     "Net cost" + (current ? " so far" : "") + (income ? " after extra income." : "."),
     began ? "Readings began on " + began + "." : "",
@@ -482,6 +491,7 @@ function drawOvUsed() {
   const round = kwh => Math.round(kwh).toLocaleString();
   ov("used-title").textContent = "Used in " + year;
   ov("used-total").textContent = round(total);
+  ov("used-cost").textContent = money(parts.reduce((sum, part) => sum + part.gbp, 0));
   const began = before?.from ?? data.from;
   ov("used-note").textContent = [
     began.startsWith(year) && !began.endsWith("-01-01") ? "Readings began on " + day(began) + "." : "",
@@ -492,19 +502,6 @@ function drawOvUsed() {
     const share = total ? Math.round(kwh / total * 100) : 0;
     return deviceBar(name, colour, round(kwh) + " kWh", share, share + "%, cost " + money(gbp));
   }));
-  // What it all cost, beside what was bought: with a battery that sells some back, more is
-  // bought than used. The import is as in Costs by year, on the History page.
-  const bought = ovYears?.years.find(y => String(y.year) === year)?.cost;
-  const line = (name, amount, note) => {
-    const box = Object.assign(document.createElement("div"), { className: "cost-line" });
-    box.append(...[["name", name], ["amount", amount], ["note", note]].map(([className, textContent]) =>
-      Object.assign(document.createElement("span"), { className, textContent })));
-    return box;
-  };
-  ov("used-costs").replaceChildren(
-    line("Cost of electricity used", money(parts.reduce((sum, part) => sum + part.gbp, 0)), round(total) + " kWh used"),
-    ...(bought ? [line("Cost of electricity imported", money(bought.import_gbp), round(bought.import_kwh) + " kWh imported" +
-      (data.battery_export && bought.import_kwh > total ? ": more than was used, as the battery stores some and sells some back" : ""))] : []));
 }
 
 // --- Keeping it up to date ------------------------------------------------------------------

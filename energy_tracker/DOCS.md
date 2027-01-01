@@ -36,15 +36,17 @@ settings, so a change on one (new rates under Settings, say) shows on the others
 - **Heat pump**: its SCOP this month, today and this year, and month by month. On the 1st it
   shows the month before, as only days that are over count.
 - **Cost in a year**: each month's net cost, January to December, and the year's total. Green,
-  below the line, earned more than it cost. It opens on this year; the arrows step to earlier ones.
+  below the line, earned more than it cost. It opens on this year; the arrows step to earlier
+  ones. Above the chart is how the net cost is made up: what was imported and what that cost,
+  less the export credit, plus the standing charge, less any extra income. With a battery that
+  sells some back, more can be imported than was used.
 - **Solar and battery payback**: from Return on investment.
 - **Used in a year**: the electricity used by the house, the car and the heat pump, with each
-  one's share and cost, and arrows of its own to change the year. Devices can only be told
+  one's share and cost, and arrows of its own to change the year. Under the total is what it
+  all cost, before the standing charge and any export credit. Devices can only be told
   apart from the first day there are readings for all of them. What the whole house used
   before then, heat pump and car included, is a bar of its own. Running costs by device, on
-  the Devices page, has every month of the split. Below the bars: what all the electricity
-  used cost, then how much was imported and what that cost, before the standing charge and
-  any export credit. The import is usually the larger with a battery that sells some back.
+  the Devices page, has every month of the split.
 
 A notice appears at the top when a fixed price is about to end or published prices are not
 coming in, as on the other pages.
