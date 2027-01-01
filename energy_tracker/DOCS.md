@@ -353,7 +353,7 @@ how much each used.
 ## Plugs and appliances
 
 On the Devices page: what each smart plug and appliance used and cost today, this week (from
-Monday), this month, this year and in its lifetime. **Month by month** has every month since each
+Monday), this month, this year, last year and in its lifetime. **Month by month** has every month since each
 was first recorded, in kWh or cost.
 
 **Choosing them.** With the Panda Dashboard (0.3.187 or later), its devices are added here when an

@@ -304,9 +304,15 @@ def daily(
     return days
 
 
-def added(days: dict[date, dict], since: date | None = None) -> dict | None:
-    """The days from `since` on, added together; None if there are none."""
-    rows = [row for day, row in days.items() if since is None or day >= since]
+def added(
+    days: dict[date, dict], since: date | None = None, until: date | None = None
+) -> dict | None:
+    """The days from `since` on (and before `until`), added together; None if there are none."""
+    rows = [
+        row
+        for day, row in days.items()
+        if (since is None or day >= since) and (until is None or day < until)
+    ]
     if not rows:
         return None
     return {"kwh": sum(r["kwh"] for r in rows), "gbp": sum(r["gbp"] for r in rows)}

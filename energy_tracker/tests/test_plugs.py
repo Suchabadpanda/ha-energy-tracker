@@ -179,6 +179,10 @@ def test_the_whole_way_from_home_assistant_to_the_table():
     ):
         begin = datetime(first.year, first.month, first.day, tzinfo=LONDON).timestamp()
         assert pc[name]["kwh"] == pytest.approx(sum(k for t, k in whole if t >= begin)), name
+    # Last year: its own months, and nothing of this one's.
+    before = [m for m in data["months"] if m["month"].startswith(str(today.year - 1))]
+    expected = sum(m["devices"][PC]["kwh"] for m in before)
+    assert (pc["last_year"] or {"kwh": 0})["kwh"] == pytest.approx(expected)
     by_month = sum(m["devices"][PC]["kwh"] for m in data["months"])
     assert by_month == pytest.approx(pc["lifetime"]["kwh"])
 
@@ -354,3 +358,15 @@ def test_a_device_gone_from_the_panda_dashboard_keeps_its_history_here():
     offer("Computer", "TV")
     offer("Computer")
     assert names() == ["Computer", "TV"]
+
+
+def test_a_year_that_is_over_ends_at_new_year():
+    days = {
+        date(2025, 12, 31): {"kwh": 1.0, "gbp": 0.1},
+        date(2026, 1, 1): {"kwh": 2.0, "gbp": 0.2},
+        date(2026, 12, 31): {"kwh": 4.0, "gbp": 0.4},
+        date(2027, 1, 1): {"kwh": 8.0, "gbp": 0.8},
+    }
+    last_year = plugs.added(days, date(2026, 1, 1), date(2027, 1, 1))
+    assert last_year == {"kwh": 6.0, "gbp": pytest.approx(0.6)}
+    assert plugs.added(days, date(2024, 1, 1), date(2025, 1, 1)) is None

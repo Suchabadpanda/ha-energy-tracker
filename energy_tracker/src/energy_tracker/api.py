@@ -157,7 +157,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.66.1", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.67.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -2681,7 +2681,7 @@ def offer_plugs(body: PlugsIn) -> dict:
 @kept
 def plug_costs() -> dict:
     """What each plug and appliance used and cost today, this week (from Monday), this month,
-    this year and in its lifetime, and by month."""
+    this year, last year and in its lifetime, and by month."""
     zone = local_timezone()
     now = datetime.now(UTC)
     today_local = now.astimezone(zone).date()
@@ -2733,6 +2733,8 @@ def plug_costs() -> dict:
             keep_days(kind, version, fresh, min(now, read_to))
             days = {**held[device], **fresh}
         row.update({name: plugs.added(days, day) for name, day in starts.items()})
+        new_year = starts["year"]
+        row["last_year"] = plugs.added(days, new_year.replace(year=new_year.year - 1), new_year)
         reading = read.get(device.lifetime, {}).get("reading") if device.lifetime else None
         row["lifetime"] = plugs.lifetime(
             device, plugs.added(days), begun.get(device), reading, rates

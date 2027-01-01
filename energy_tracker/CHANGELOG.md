@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.67.0
+
+- **Plugs and appliances: a Last year column**, between This year and Lifetime. It counts from when
+  each device was first recorded, if that was part-way through the year.
+- No other figure changes.
+
+How to check this release: on the Devices page, **Last year** should be the sum of that year's
+months under **Month by month**.
+
 ## 0.66.1
 
 - **Plugs and appliances: the Panda Dashboard's devices always come across.** Saving the list here

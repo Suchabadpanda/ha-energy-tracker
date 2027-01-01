@@ -3256,7 +3256,8 @@ function renderPlugs(data) {
     : "Shows what each smart plug and appliance used and cost. Choose their energy sensors below. If you have the " +
       "Panda Dashboard, its list comes across by itself when an administrator opens its Devices page.";
   if (!read) return;
-  const PERIODS = ["today", "week", "month", "year"];
+  const PERIODS = ["today", "week", "month", "year", "last_year"];
+  document.getElementById("plugs-last-year").title = "All of " + (new Date().getFullYear() - 1) + ", from when each was first recorded";
   const cell = (figures, note, title) => {
     const td = Object.assign(document.createElement("td"), { className: "num" });
     if (title) td.title = title;
