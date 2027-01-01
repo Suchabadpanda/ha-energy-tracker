@@ -14,7 +14,7 @@ Overview is the general picture; the others are for looking further into somethi
 | **Overview** | How everything stands at a glance (see below) |
 | **Today** | Right now, Cost today, Cost by device, Energy today, the power charts |
 | **History** | History, the month's cost, Monthly summary, Yearly report, Costs by year, Averages, Performance, Before and after an upgrade |
-| **Devices** | Running costs by device, Drift watch, Rooms that lose heat, Heat pump and the weather (with the estimated SCOP and heat generated), Room comfort and balance, Supply headroom, Overnight charge |
+| **Devices** | Running costs by device, Plugs and appliances, Drift watch, Rooms that lose heat, Heat pump and the weather (with the estimated SCOP and heat generated), Room comfort and balance, Supply headroom, Overnight charge |
 | **Money** | Return on investment, Extra income, Bill check, Compare tariffs, Tariff switch planner |
 | **Settings** | Tariff rates, Notes, Backup and restore, Older history |
 
@@ -349,6 +349,34 @@ how much each used.
   otherwise show the heat pump as using nothing and count its use as the house's. History
   from before then can only come from Home Assistant's long-term statistics (see **Older
   history**).
+
+## Plugs and appliances
+
+On the Devices page: what each smart plug and appliance used and cost today, this week (from
+Monday), this month, this year and in its lifetime. **Month by month** has every month since each
+was first recorded, in kWh or cost.
+
+**Choosing them.** With the Panda Dashboard (0.3.186 or later), its list comes across when an
+administrator opens its Devices page, and follows changes made there. Changing the list here
+stops that, and this app's list is then its own. Without it, open **Choose plugs and
+appliances** and pick each one's energy sensor: a counter in kWh that Home Assistant keeps
+statistics of. Counters that go back to zero each day or month are fine.
+
+- **Lifetime total**: tick it for a counter that has never gone back to zero. Use from before
+  Home Assistant knew it is then counted too. It has no dates, so it has no cost.
+- **First used**: with the month (2018-10) or day, the cost of that earlier use is estimated and
+  shown with ≈. It is spread evenly and priced as if all from the grid at the day rate. Before the
+  rates entered here begin, the UK average for the year is used (DESNZ Quarterly Energy Prices,
+  table 2.2.4).
+
+**How cost is worked out.** By the hour, from where the house's power came: the grid at that
+hour's price, the battery at the cheap rate, solar free. **Running costs by device** also counts
+the energy lost in charging the battery, so the two differ a little. Plugs and appliances are
+part of its House load, not extra to it. Hours from before the house's own readings are priced as
+if all from the grid.
+
+An hour above 3.5 kWh is taken as a fault in the counter and left out. The hour under way is up to
+date to the last five minutes or so.
 
 ## Averages
 

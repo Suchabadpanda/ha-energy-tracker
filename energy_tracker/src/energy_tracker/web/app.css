@@ -303,6 +303,18 @@ td.verdict-right { color: var(--good); }
 .comfort-room .bedroom input { width: auto; margin: 0; }
 .comfort-room input { width: 100%; box-sizing: border-box; }
 @media (max-width: 640px) { .comfort-room { grid-template-columns: 1fr 1fr; } }
+.plug-row { display: grid; grid-template-columns: 1fr 1.6fr auto 190px auto; gap: 8px; margin-bottom: 8px; align-items: center; }
+.plug-row input:not([type=checkbox]) { width: 100%; box-sizing: border-box; }
+.plug-row .bedroom { display: flex !important; flex-direction: row; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; }
+@media (max-width: 760px) { .plug-row { grid-template-columns: 1fr 1fr; padding-bottom: 10px; border-bottom: 1px solid var(--line); } }
+/* Two figures in a cell: the second smaller, below */
+.two-line td { padding-right: 18px; font-weight: 500; }
+.two-line th.num { padding-right: 18px; }
+@media (max-width: 700px) {   /* the names stay put while the figures scroll */
+  .two-line :is(th, td):first-child { position: sticky; left: 0; background: var(--card); min-width: 112px; }
+}
+.two-line small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
+tr.total-row td { border-top: 2px solid var(--line); border-bottom: 0; font-weight: 600; }
 
 @media (max-width: 700px) {
   .panel, .chart, .tiles, .by-device, #roi-progress { padding: 18px; }

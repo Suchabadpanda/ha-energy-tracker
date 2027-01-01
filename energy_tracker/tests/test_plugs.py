@@ -1,0 +1,291 @@
+"""Plugs and appliances: what each used and cost."""
+
+import json
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+
+from energy_tracker import api, devices, plugs
+from energy_tracker.tariff import Schedule, build_tariff
+from energy_tracker.usage import Counter
+
+client = TestClient(api.app)
+LONDON = ZoneInfo("Europe/London")
+PC, WASHER = "sensor.pc_energy_month", "sensor.washer_energy"
+GAP = timedelta(minutes=75)
+
+
+def rates(**more):
+    bands = [
+        {"start": "00:00", "end": "06:00", "p_per_kwh": 7.0},
+        {"start": "06:00", "end": "24:00", "p_per_kwh": 27.0},
+    ]
+    return build_tariff("Test", bands, 0, 0, **more)
+
+
+def stamp(*when):
+    return int(datetime(*when, tzinfo=UTC).timestamp())
+
+
+def counter(start, *per_hour):
+    """A counter that moves by these kWh in each hour from `start`."""
+    value, out = 100.0, [(start, 100.0)]
+    for n, kwh in enumerate(per_hour):
+        for half in (1, 2):
+            value += kwh / 2
+            out.append((start + timedelta(hours=n, minutes=30 * half), value))
+    return Counter(out, GAP)
+
+
+@pytest.fixture(autouse=True)
+def clean():
+    yield
+    plugs.following, plugs.seen, plugs._asked = [], [], None
+
+
+def test_an_hour_is_priced_by_where_the_house_got_its_power():
+    start = datetime(2026, 11, 20, 5, tzinfo=UTC)  # GMT: local hours are UTC hours
+    counters = {
+        #            05:00 cheap, charging | 06:00 battery | 07:00 half grid | 08:00 solar
+        devices.LOAD: counter(start, 1.0, 1.0, 2.0, 1.0),
+        devices.IMPORT: counter(start, 6.0, 0.0, 1.0, 0.0),
+        plugs.DISCHARGE: counter(start, 0.0, 1.0, 0.5, 0.0),
+    }
+    price = plugs.hour_price(counters, Schedule([rates()]), LONDON)
+    hours = [price(int((start + timedelta(hours=n)).timestamp())) for n in range(4)]
+    assert hours == pytest.approx([0.07, 0.07, 0.5 * 0.27 + 0.25 * 0.07, 0.0])
+    # Before the house's own readings: all from the grid.
+    assert price(stamp(2026, 11, 19, 12)) == pytest.approx(0.27)
+    assert price(stamp(2026, 11, 19, 3)) == pytest.approx(0.07)
+
+
+def test_days_are_local_and_leave_out_impossible_hours():
+    # British Summer Time: 23:00 UTC is the next day
+    hours = [(stamp(2026, 7, 1, 22), 0.5), (stamp(2026, 7, 1, 23), 0.25), (stamp(2026, 7, 3, 9), 9)]
+    days = plugs.daily(hours, date(2026, 7, 1), date(2026, 7, 3), lambda _: 0.1, 3.5, LONDON)
+    assert [d["kwh"] for d in days.values()] == [0.5, 0.25, 0.0]
+    assert days[date(2026, 7, 1)]["gbp"] == pytest.approx(0.05)
+    assert plugs.added(days, date(2026, 7, 2))["kwh"] == 0.25
+    assert plugs.added(days, date(2026, 8, 1)) is None
+
+
+def test_the_hour_under_way_comes_from_the_five_minute_figures():
+    def row(change, *when):
+        return {"start": stamp(*when) * 1000, "change": change}
+
+    hourly = [row(0.3, 2026, 11, 20, 8), row(-4.0, 2026, 11, 20, 9)]
+    five = [
+        row(0.1, 2026, 11, 20, 9, 55),
+        row(0.02, 2026, 11, 20, 10, 0),
+        row(0.03, 2026, 11, 20, 10, 5),
+    ]
+    assert plugs.by_hour(hourly, five) == {
+        stamp(2026, 11, 20, 8): 0.3,
+        stamp(2026, 11, 20, 9): 0.0,
+        stamp(2026, 11, 20, 10): pytest.approx(0.05),
+    }
+
+
+def test_lifetime_counts_and_estimates_what_came_before_recording():
+    schedule = Schedule([rates(), rates(effective_from=date(2024, 1, 1))])
+    recorded, began = {"kwh": 10.0, "gbp": 1.0}, date(2026, 12, 8)
+    machine = plugs.Device(WASHER, "Washer", WASHER)
+    found = plugs.lifetime(machine, recorded, began, 110.0, schedule)
+    assert (found["kwh"], found["before_kwh"], found["gbp"]) == (110.0, 100.0, 1.0)
+    assert found["estimated_gbp"] is None
+    # Known since when: two years of it at the day rate entered here...
+    machine = plugs.Device(WASHER, "Washer", WASHER, date(2024, 12, 8))
+    found = plugs.lifetime(machine, recorded, began, 110.0, schedule)
+    assert found["estimated_gbp"] == pytest.approx(27.0)
+    assert found["gbp"] == pytest.approx(28.0)
+    # ...and the UK average for a year the rates here do not reach.
+    assert plugs.estimate(100, date(2019, 1, 1), date(2020, 1, 1), schedule) == pytest.approx(16.7)
+    # A counter that has been reset, or agrees but for rounding: what was recorded.
+    for reading in (4.0, 10.3, None):
+        assert plugs.lifetime(machine, recorded, began, reading, schedule)["before_kwh"] == 0
+
+
+def test_dates_of_first_use():
+    assert plugs.first_day("2018-10") == date(2018, 10, 1)
+    assert plugs.first_day("2018-10-14") == date(2018, 10, 14)
+    assert [plugs.first_day(t) for t in ("", None, "2018", "2018-13", "2023-02-30")] == [None] * 5
+
+
+def home_assistant(now, per_hour, hours):
+    """Stands in for Home Assistant: each counter moves the same every hour."""
+    asked = []
+    this_hour = now.replace(minute=0, second=0, microsecond=0)
+
+    def ask(url, token, questions):
+        asked.append(questions)
+        out = []
+        for q in questions:
+            since = datetime.fromisoformat(q["start_time"])
+            found = {}
+            for entity in q["statistic_ids"]:
+                kwh, rows = per_hour[entity], []
+                if q["period"] == "hour":
+                    for n in range(hours, 0, -1):
+                        start = this_hour - timedelta(hours=n)
+                        if start >= since:
+                            reading = 1000.0 - n * kwh
+                            at = start.timestamp() * 1000
+                            rows.append({"start": at, "change": kwh, "state": reading})
+                found[entity] = rows
+            out.append(found)
+        return out
+
+    return ask, asked
+
+
+def test_the_whole_way_from_home_assistant_to_the_table():
+    now = datetime.now(UTC).replace(microsecond=0)
+    today = now.astimezone(LONDON).date()
+    body = {
+        "source": "panda",
+        "devices": [
+            {"name": "Computer", "entity": PC},
+            {"name": "Washing machine", "entity": WASHER, "lifetime": WASHER, "since": "2018-10"},
+        ],
+    }
+    assert client.get("/api/plugs").json()["configured"] is False
+    saved = client.post("/api/plugs/settings", json=body)
+    assert saved.status_code == 200 and saved.json()["configured"] is True
+    assert [d.entity for d in plugs.following] == [PC, WASHER]
+    assert saved.json()["devices"][0]["today"] is None  # nothing read yet
+
+    ask, asked = home_assistant(now, {PC: 0.2, WASHER: 0.01}, hours=24 * 70)
+    db = api.database()
+    assert plugs.collect(db, "ws://ha", "x", now, ask) is True
+    assert plugs.collect(db, "ws://ha", "x", now, ask) is False  # not asked at every poll
+    assert len(asked) == 1
+    api.clear_caches()
+
+    data = client.get("/api/plugs").json()
+    pc, washer = data["devices"]
+    whole = [d for d in db.plug_hours(PC)]
+    assert len(whole) == 24 * 70
+    assert pc["lifetime"]["kwh"] == pytest.approx(0.2 * 24 * 70)
+    assert pc["lifetime"]["before_kwh"] == 0
+    assert washer["lifetime"]["kwh"] == pytest.approx(999.99)
+    assert washer["lifetime"]["estimated_gbp"] > 0
+    # Every period is the sum of the hours since it began.
+    for name, first in (
+        ("today", today),
+        ("week", today - timedelta(days=today.weekday())),
+        ("month", today.replace(day=1)),
+    ):
+        begin = datetime(first.year, first.month, first.day, tzinfo=LONDON).timestamp()
+        assert pc[name]["kwh"] == pytest.approx(sum(k for t, k in whole if t >= begin)), name
+    by_month = sum(m["devices"][PC]["kwh"] for m in data["months"])
+    assert by_month == pytest.approx(pc["lifetime"]["kwh"])
+
+    # Days that are over are kept; worked out again, the answer is the same.
+    with db._connect() as conn:
+        kept = conn.execute("SELECT COUNT(*) FROM day_figures WHERE kind LIKE 'plug:%'").fetchone()
+    assert kept[0] >= 2 * 68
+    api.clear_caches()
+    again = client.get("/api/plugs").json()
+    assert again["devices"][0]["lifetime"]["gbp"] == pytest.approx(pc["lifetime"]["gbp"])
+
+    # Later, only the last hours are asked for.
+    later = now + timedelta(minutes=6)
+    plugs.collect(db, "ws://ha", "x", later, ask)
+    hourly = [q for q in asked[-1] if q["period"] == "hour"]
+    assert datetime.fromisoformat(hourly[0]["start_time"]) > now - timedelta(hours=4)
+    assert len(db.plug_hours(PC)) == 24 * 70
+
+
+def test_a_day_is_kept_only_when_all_of_it_has_been_read():
+    now = datetime.now(UTC).replace(microsecond=0)
+    client.post("/api/plugs/settings", json={"devices": [{"name": "PC", "entity": PC}]})
+    ask, _ = home_assistant(now - timedelta(days=3), {PC: 0.1}, hours=24 * 10)
+    db = api.database()
+    plugs.collect(db, "ws://ha", "x", now - timedelta(days=3), ask)
+    api.clear_caches()
+    client.get("/api/plugs")
+    with db._connect() as conn:
+        rows = conn.execute("SELECT day FROM day_figures WHERE kind LIKE 'plug:%'").fetchall()
+    newest = max(date.fromisoformat(day) for (day,) in rows)
+    assert newest < (now - timedelta(days=3)).astimezone(LONDON).date()
+
+
+def test_a_failure_is_not_tried_again_at_every_poll():
+    plugs.following = [plugs.Device(PC, "PC")]
+
+    def broken(*_):
+        raise OSError("no answer")
+
+    now = datetime.now(UTC)
+    with pytest.raises(OSError):
+        plugs.collect(api.database(), "ws://ha", "x", now, broken)
+    assert plugs.collect(api.database(), "ws://ha", "x", now, broken) is False
+
+
+def test_only_counters_with_statistics_are_offered():
+    def sensor(unit, state_class, name):
+        attributes = {"unit_of_measurement": unit, "friendly_name": name}
+        return {"state": "1", "attributes": {**attributes, "state_class": state_class}}
+
+    plugs.note_sensors(
+        {
+            "sensor.b": sensor("kWh", "total_increasing", "TV"),
+            "sensor.a": sensor("Wh", "total", "Computer"),
+            "sensor.c": sensor("W", "measurement", "Power"),
+            "sensor.d": sensor("kWh", None, "No statistics"),
+        }
+    )
+    assert [s["entity"] for s in client.get("/api/plugs/sensors").json()["sensors"]] == [
+        "sensor.a",
+        "sensor.b",
+    ]
+
+
+@pytest.mark.parametrize(
+    "devices_",
+    [
+        [{"name": "A", "entity": PC}, {"name": "B", "entity": PC}],
+        [{"name": "A", "entity": "switch.pc"}],
+        [{"name": "A", "entity": PC, "since": "2023-02-30"}],
+        [{"name": "", "entity": PC}],
+    ],
+)
+def test_lists_that_make_no_sense_are_refused(devices_):
+    assert client.post("/api/plugs/settings", json={"devices": devices_}).status_code == 422
+
+
+def test_the_list_is_in_the_settings_backup():
+    client.post("/api/plugs/settings", json={"devices": [{"name": "PC", "entity": PC}]})
+    saved = client.get("/api/backup").json()["settings"]["plugs"]
+    assert json.loads(saved)["devices"][0]["entity"] == PC
+
+
+def test_home_assistant_is_asked_over_one_connection():
+    import threading
+
+    from websockets.sync.server import serve
+
+    heard = []
+
+    def answer(ws):
+        ws.send(json.dumps({"type": "auth_required"}))
+        heard.append(json.loads(ws.recv()))
+        ws.send(json.dumps({"type": "auth_ok"}))
+        for message in ws:
+            question = json.loads(message)
+            heard.append(question)
+            row = {"start": 1000, "change": 0.5, "state": 9.0}
+            reply = {"id": question["id"], "type": "result", "success": True}
+            ws.send(json.dumps({**reply, "result": {question["statistic_ids"][0]: [row]}}))
+
+    with serve(answer, "127.0.0.1", 0) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"ws://127.0.0.1:{server.socket.getsockname()[1]}"
+        questions = [{"statistic_ids": [e], "period": "hour", "start_time": "x"} for e in "ab"]
+        found = plugs.ask(url, "token", questions)
+        server.shutdown()
+    assert [list(f) for f in found] == [["a"], ["b"]]
+    assert heard[0] == {"type": "auth", "access_token": "token"}
+    assert heard[1]["types"] == ["change", "state"] and heard[1]["units"] == {"energy": "kWh"}

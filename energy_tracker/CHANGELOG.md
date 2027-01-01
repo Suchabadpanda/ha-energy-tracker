@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.66.0
+
+- **Plugs and appliances**, on the Devices page: what each smart plug and appliance used and
+  cost today, this week, this month, this year and in its lifetime, and month by month.
+- The hours come from Home Assistant's statistics and are kept in this app's database.
+- If you have the Panda Dashboard (0.3.186 or later), its list of plugs comes across by itself
+  the first time an administrator opens its Devices page. Otherwise choose them under
+  **Choose plugs and appliances**.
+- No other figure changes.
+
+How to check this release: on the Devices page, **This month** and **This year** should match the
+Panda Dashboard's Devices page to within a penny or two.
+
 ## 0.65.1
 
 - **Overview, tidier year panels.** Under **Used in a year**'s total is now what it cost. The

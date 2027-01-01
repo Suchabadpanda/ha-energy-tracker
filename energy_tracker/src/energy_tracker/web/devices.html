@@ -49,6 +49,52 @@
     </div>
   </div>
 
+  <div id="plugs-section">
+    <h2 id="plugs-heading">Plugs and appliances</h2>
+    <div class="chart">
+      <div class="hint" id="plugs-summary" style="margin-top: 0;"></div>
+      <div id="plugs-body" hidden>
+        <div class="table-scroll">
+          <table class="two-line" aria-label="Electricity each plug and appliance used, and its cost">
+            <thead><tr><th>Device</th><th class="num">Today</th><th class="num">This week</th><th class="num">This month</th>
+              <th class="num">This year</th><th class="num">Lifetime</th></tr></thead>
+            <tbody id="plugs-rows"></tbody>
+          </table>
+        </div>
+        <details id="plugs-months-box">
+          <summary>Month by month</summary>
+          <div class="segmented" id="plugs-unit" role="group" aria-label="Show" style="margin: 12px 0 6px;">
+            <button type="button" data-unit="kwh">kWh</button>
+            <button type="button" data-unit="gbp">Cost</button>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead id="plugs-months-head"></thead>
+              <tbody id="plugs-months-rows"></tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+      <div class="hint" id="plugs-hint"></div>
+    </div>
+    <details id="plugs-editor">
+      <summary>Choose plugs and appliances</summary>
+      <div class="hint">Pick each one's energy sensor (kWh). Its history comes from Home Assistant's statistics, as far back
+        as they go. Tick <strong>Lifetime total</strong> for a counter that has never gone back to zero, so use from before
+        Home Assistant knew it is counted too; with the month it was first used (2018-10, say), that part's cost is
+        estimated.</div>
+      <form id="plugs-form">
+        <div style="grid-column: 1 / -1;">
+          <div id="plugs-list"></div>
+          <button type="button" id="plugs-add">Add a device</button>
+          <datalist id="plugs-sensors"></datalist>
+        </div>
+        <div class="actions"><button class="primary" type="submit">Save</button></div>
+        <div id="plugs-message" style="grid-column: 1 / -1; font-size: 13px; min-height: 18px; color: var(--muted);"></div>
+      </form>
+    </details>
+  </div>
+
   <div id="drift-section">
     <h2 id="drift-heading">Drift watch</h2>
     <div class="chart">

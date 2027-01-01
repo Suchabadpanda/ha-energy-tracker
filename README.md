@@ -80,6 +80,8 @@ Six pages. **Overview** is the general picture at a glance; the rest go into det
   Assistant live.
 - **Running costs by device**: what the smart load, the EV charger and the rest of the house
   cost to run, by month and year.
+- **Plugs and appliances**: what each used and cost today, this week, month and year, and in its
+  lifetime.
 - **Averages**: everything per day, by month or year, with the last 30 days compared with the
   30 before and the same time last year.
 - **Heat pump and the weather**: each day's heat pump use against the outdoor temperature,

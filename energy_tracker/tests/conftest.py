@@ -27,6 +27,7 @@ def empty_database():
             "half_hours",
             "half_hours_done",
             "day_figures",
+            "plug_hours",
             "tariff_periods",
             "comparison_tariffs",
             "extra_income",

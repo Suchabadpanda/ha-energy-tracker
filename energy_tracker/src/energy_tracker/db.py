@@ -51,6 +51,14 @@ SCHEMA = """
         PRIMARY KEY (kind, day)
     ) WITHOUT ROWID;
 
+    -- kWh used by each plug or appliance in every hour (see plugs.py), by its energy counter.
+    CREATE TABLE IF NOT EXISTS plug_hours (
+        entity TEXT    NOT NULL,
+        time   INTEGER NOT NULL,              -- the hour's start
+        kwh    REAL    NOT NULL,
+        PRIMARY KEY (entity, time)
+    ) WITHOUT ROWID;
+
     CREATE TABLE IF NOT EXISTS tariff_periods (
         effective_from            TEXT PRIMARY KEY,
         name                      TEXT NOT NULL,
@@ -425,6 +433,28 @@ class Database:
             )
             return conn.total_changes - before - 1
 
+    # --- plugs and appliances, by the hour ---------------------------------------------------
+
+    def save_plug_hours(self, entity: str, hours: dict[int, float]) -> None:
+        """Store kWh by hour, replacing those already there (the last was not over)."""
+        with closing(self._connect()) as conn, conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO plug_hours VALUES (?, ?, ?)",
+                [(entity, start, kwh) for start, kwh in hours.items()],
+            )
+
+    def plug_hours(self, entity: str, since: int = 0) -> list[tuple[int, float]]:
+        with closing(self._connect()) as conn:
+            return conn.execute(
+                "SELECT time, kwh FROM plug_hours WHERE entity = ? AND time >= ? ORDER BY time",
+                (entity, since),
+            ).fetchall()
+
+    def first_plug_hour(self, entity: str) -> int | None:
+        with closing(self._connect()) as conn:
+            query = "SELECT MIN(time) FROM plug_hours WHERE entity = ?"
+            return conn.execute(query, (entity,)).fetchone()[0]
+
     def delete_older_than(self, cutoff: datetime) -> int:
         """Remove every reading older than `cutoff`, whichever metric it belongs to."""
         with closing(self._connect()) as conn, conn:
@@ -440,6 +470,7 @@ class Database:
                 "DELETE FROM half_hours WHERE bucket < ?", (_seconds(cutoff) // HALF_HOUR,)
             )
             conn.execute("DELETE FROM day_figures WHERE day < ?", (cutoff.date().isoformat(),))
+            conn.execute("DELETE FROM plug_hours WHERE time < ?", (_seconds(cutoff),))
             return removed
 
     def size_bytes(self) -> int:

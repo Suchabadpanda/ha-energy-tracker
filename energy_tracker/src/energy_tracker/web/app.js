@@ -3201,6 +3201,148 @@ async function refreshDeviceCosts() {
   catch (err) { document.getElementById("device-costs-hint").textContent = "Could not work out device costs (" + err.message + ")."; }
 }
 
+// --- Plugs and appliances ------------------------------------------------------------------------
+
+const plugsForm = document.getElementById("plugs-form");
+let plugsData = null, plugsFilled = false, plugsUnit = "kwh";
+try { if (localStorage.getItem("plugs-unit") === "gbp") plugsUnit = "gbp"; } catch { /* kWh */ }
+const plugKwh = v => (v >= 1000 ? Math.round(v).toLocaleString("en-GB") : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)) + " kWh";
+
+function addPlugRow(device = {}) {
+  const row = Object.assign(document.createElement("div"), { className: "plug-row" });
+  const input = (name, placeholder, value, more = {}) => Object.assign(document.createElement("input"),
+    { name, placeholder, value: value ?? "", ...more });
+  const name = input("plug_name", "Name", device.name, { maxLength: 40, ariaLabel: "Name" });
+  const entity = input("plug_entity", "Energy sensor (sensor.…)", device.entity, { ariaLabel: "Energy sensor" });
+  entity.setAttribute("list", "plugs-sensors");
+  const since = input("plug_since", "First used (2018-10)", device.since, { maxLength: 10, ariaLabel: "First used, year and month" });
+  const life = Object.assign(document.createElement("label"), { className: "bedroom" });
+  const box = Object.assign(document.createElement("input"), { type: "checkbox", name: "plug_lifetime", checked: !!device.lifetime });
+  life.append(box, "Lifetime total");
+  // What has no field of its own is kept as it came.
+  row.dataset.lifetime = device.lifetime ?? "";
+  row.dataset.entity = device.entity ?? "";
+  row.dataset.maxKw = device.max_kw ?? "";
+  const remove = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove" });
+  remove.addEventListener("click", () => row.remove());
+  entity.addEventListener("change", () => {
+    const found = [...document.getElementById("plugs-sensors").options].find(o => o.value === entity.value);
+    if (found && !name.value) name.value = found.label.replace(/\s*(energy|summation delivered|total)(\s+(day|month|total))?\s*$/i, "").slice(0, 40);
+  });
+  row.append(name, entity, life, since, remove);
+  document.getElementById("plugs-list").append(row);
+}
+async function fillPlugsForm(s) {
+  document.getElementById("plugs-list").replaceChildren();
+  for (const device of s.devices) addPlugRow(device);
+  if (!s.devices.length) addPlugRow();
+  try {
+    const data = await getJson("api/plugs/sensors");
+    document.getElementById("plugs-sensors").replaceChildren(...data.sensors.map(x =>
+      Object.assign(document.createElement("option"), { value: x.entity, label: x.name })));
+  } catch { /* the sensors can still be typed in */ }
+}
+
+function renderPlugs(data) {
+  plugsData = data;
+  if (!plugsFilled) { plugsFilled = true; fillPlugsForm(data.settings); }
+  const summary = document.getElementById("plugs-summary"), hint = document.getElementById("plugs-hint");
+  const read = data.devices.some(d => d.since);
+  document.getElementById("plugs-body").hidden = !read;
+  hint.textContent = "";
+  summary.textContent = read ? "" : data.devices.length
+    ? "Waiting for the first figures from Home Assistant. This can take a minute or two."
+    : "Shows what each smart plug and appliance used and cost. Choose their energy sensors below. If you have the " +
+      "Panda Dashboard, its list comes across by itself when an administrator opens its Devices page.";
+  if (!read) return;
+  const PERIODS = ["today", "week", "month", "year"];
+  const cell = (figures, note, title) => {
+    const td = Object.assign(document.createElement("td"), { className: "num" });
+    if (title) td.title = title;
+    if (!figures) { td.textContent = "–"; return td; }
+    td.append(plugKwh(figures.kwh), Object.assign(document.createElement("small"), { textContent: note ?? money(figures.gbp) }));
+    return td;
+  };
+  const sum = key => data.devices.map(d => d[key]).filter(Boolean)
+    .reduce((a, x) => ({ kwh: a.kwh + x.kwh, gbp: a.gbp + x.gbp }), { kwh: 0, gbp: 0 });
+  const rows = data.devices.map(d => {
+    const tr = document.createElement("tr"), l = d.lifetime;
+    const unpriced = l && l.before_kwh > 0 && l.estimated_gbp === null;
+    const note = !l ? undefined : l.estimated_gbp !== null ? "≈ " + money(l.gbp) : unpriced ? money(l.gbp) + " since " + dayText(d.since) : undefined;
+    const title = !l ? "" : l.estimated_gbp !== null
+      ? "About " + money(l.estimated_gbp) + " for the " + plugKwh(l.before_kwh) + " used before recording began on " + dayText(d.since) +
+        ": spread evenly since it was first used, all from the grid at the day rate. The rest is as recorded."
+      : unpriced ? plugKwh(l.before_kwh) + " was used before Home Assistant began recording on " + dayText(d.since) + ", so it has no cost" : "";
+    const name = Object.assign(document.createElement("td"), { textContent: d.name });
+    name.append(Object.assign(document.createElement("small"), { textContent: d.since ? "since " + dayText(d.since) : "no readings yet" }));
+    tr.append(name, ...PERIODS.map(p => cell(d[p])), cell(l, note, title));
+    return tr;
+  });
+  if (data.devices.length > 1) {
+    const tr = Object.assign(document.createElement("tr"), { className: "total-row" }), life = sum("lifetime");
+    const about = data.devices.some(d => d.lifetime?.estimated_gbp != null);
+    const part = data.devices.some(d => d.lifetime?.before_kwh > 0 && d.lifetime.estimated_gbp === null);
+    tr.append(Object.assign(document.createElement("td"), { textContent: "All of these" }), ...PERIODS.map(p => cell(sum(p))),
+      cell(life, (about ? "≈ " : "") + money(life.gbp) + (part ? " recorded" : "")));
+    rows.push(tr);
+  }
+  document.getElementById("plugs-rows").replaceChildren(...rows);
+  renderPlugMonths(data);
+  hint.textContent = "Cost follows where the house's power came from in each hour: the grid at that hour's price, the battery at " +
+    "the cheap rate, solar free. So it differs a little from House load above, which also counts what charging the battery loses. " +
+    "These are part of House load, not on top of it." +
+    (data.devices.some(d => d.lifetime?.before_kwh > 0 && d.lifetime.estimated_gbp === null)
+      ? " Lifetime is the device's own counter; use from before it was recorded has no cost." : "") +
+    (data.settings.source === "panda" ? " The list comes from the Panda Dashboard, and follows it until you change it here." : "");
+}
+function renderPlugMonths(data) {
+  const th = (text, className = "num") => Object.assign(document.createElement("th"), { textContent: text, className });
+  const head = document.createElement("tr");
+  head.append(th("Month", ""), ...data.devices.map(d => th(d.name)), th("Total"));
+  document.getElementById("plugs-months-head").replaceChildren(head);
+  const show = v => plugsUnit === "kwh" ? plugKwh(v) : money(v);
+  document.getElementById("plugs-months-rows").replaceChildren(...[...data.months].reverse().map(m => {
+    const tr = document.createElement("tr");
+    const values = data.devices.map(d => m.devices[d.entity]?.[plugsUnit]);
+    tr.append(tableCell(new Date(m.month + "-01T00:00").toLocaleDateString([], { month: "long", year: "numeric" }), ""),
+      ...values.map(v => tableCell(v === undefined ? "–" : show(v))), tableCell(show(values.reduce((a, v) => a + (v ?? 0), 0))));
+    return tr;
+  }));
+  for (const button of document.querySelectorAll("#plugs-unit button")) button.setAttribute("aria-pressed", String(button.dataset.unit === plugsUnit));
+}
+document.getElementById("plugs-unit")?.addEventListener("click", event => {
+  const unit = event.target.dataset?.unit;
+  if (!unit) return;
+  plugsUnit = unit;
+  try { localStorage.setItem("plugs-unit", unit); } catch { /* not kept */ }
+  if (plugsData) renderPlugMonths(plugsData);
+});
+document.getElementById("plugs-add")?.addEventListener("click", () => addPlugRow());
+plugsForm?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const message = document.getElementById("plugs-message");
+  const devices = [...document.querySelectorAll("#plugs-list .plug-row")].map(row => {
+    const of = name => row.querySelector("[name=" + name + "]");
+    const entity = of("plug_entity").value.trim(), same = entity === row.dataset.entity;
+    return { name: of("plug_name").value.trim() || entity.replace(/^sensor\./, "").replace(/_/g, " ").slice(0, 40), entity,
+      lifetime: !of("plug_lifetime").checked ? "" : same && row.dataset.lifetime ? row.dataset.lifetime : entity,
+      since: of("plug_since").value.trim(), ...(same && row.dataset.maxKw ? { max_kw: Number(row.dataset.maxKw) } : {}) };
+  }).filter(d => d.entity);
+  try {
+    const data = await sendTariff("api/plugs/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ devices }) });
+    message.textContent = "Saved. A new device's history comes in within a minute or so.";
+    plugsFilled = false;
+    renderPlugs(data);
+    setTimeout(refreshPlugs, MINUTE);
+  } catch (err) { message.textContent = err.message; }
+});
+async function refreshPlugs() {
+  if (!sectionOpen("plugs-heading")) return;
+  try { renderPlugs(await getJson("api/plugs")); }
+  catch (err) { document.getElementById("plugs-summary").textContent = "Could not work out the plugs' use (" + err.message + ")."; }
+}
+
 // --- Averages per day ------------------------------------------------------------------------------
 
 let lastAverages = null;
@@ -4636,6 +4778,7 @@ function refreshEverything() {
   refreshSummary();
   refreshBills();
   refreshDeviceCosts();
+  refreshPlugs();
   refreshHeating();
   refreshAverages();
   refreshUpgrade();
@@ -4758,7 +4901,7 @@ const SECTION_LOADERS = {
   "month-title": () => refreshMonth(),
   "history-heading": () => refreshHistory(), "performance-heading": () => refreshPerformance(),
   "summary-heading": () => refreshSummary(), "years-heading": () => refreshRates(),
-  "device-costs-heading": () => refreshDeviceCosts(), "roi-heading": () => refreshPayback(),
+  "device-costs-heading": () => refreshDeviceCosts(), "plugs-heading": () => refreshPlugs(), "roi-heading": () => refreshPayback(),
   "income-heading": () => refreshIncome(), "bills-heading": () => refreshBills(),
   "compare-heading": () => refreshCompare(), "planner-heading": () => refreshPlanner(),
 
@@ -4878,7 +5021,7 @@ const PAGES = [
   ["overview", "Overview", "./", "How everything stands, at a glance"],
   ["today", "Today", "today", "Live figures, today's cost and energy, power charts"],
   ["history", "History", "history", "Past days to years, each month's cost, reports, averages, performance, upgrades"],
-  ["devices", "Devices", "devices", "Running costs by device, drift watch, the heat pump, room comfort and heat loss, supply headroom, overnight charge"],
+  ["devices", "Devices", "devices", "Running costs by device, plugs and appliances, drift watch, the heat pump, room comfort and heat loss, supply headroom, overnight charge"],
   ["money", "Money", "money", "Return on investment, income, bills, other tariffs"],
   ["settings", "Settings", "settings", "Tariff rates, notes, backup, older history"],
 ];
@@ -4969,6 +5112,8 @@ async function start() {
   every(5 * MINUTE, () => { if (!historyDay) refreshHistory(); });
   refreshDeviceCosts();
   every(10 * MINUTE, refreshDeviceCosts);
+  refreshPlugs();
+  every(5 * MINUTE, refreshPlugs);
   refreshHeating();
   every(10 * MINUTE, refreshHeating);
   refreshAverages();

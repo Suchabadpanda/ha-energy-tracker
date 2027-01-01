@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
-from . import backfill, comfort, heatpump, hotwater, income, live, weather
+from . import backfill, comfort, heatpump, hotwater, income, live, plugs, weather
 from .config import Metric, Settings
 from .db import Database
 from .normalise import normalise
@@ -128,6 +128,7 @@ def run(
         last_thinned: datetime | None = None
         weather_checked = False
         comfort.load(db)
+        plugs.load(db)
         rooms_checked: set[str] = set()  # room sensors whose history has been brought in
         tank_checked = False
         modes_checked = False
@@ -238,8 +239,17 @@ def run(
                     db.insert_readings(rows)
                     last_stored = now
                     live.note_rows(rows, metrics)
-                if rooms_added and changed:
-                    changed()  # a room's first readings and history are in
+                # What each plug and appliance used, from Home Assistant's own statistics.
+                plugs.note_sensors(states)
+                plugs_added = False
+                try:
+                    plugs_added = plugs.collect(
+                        db, settings.ha_websocket_url, settings.ha_token, now
+                    )
+                except Exception as exc:  # noqa: BLE001 - the rest must carry on without it
+                    log.info("Could not read the plugs' and appliances' use: %s", exc)
+                if (rooms_added or plugs_added) and changed:
+                    changed()  # a room's or a plug's first readings and history are in
                 log.debug("Stored %d of %d readings", len(rows), len(metrics))
 
                 # Note any grid event the Axle sensor is showing, and measure finished ones.

@@ -55,6 +55,7 @@ from . import (
     panels,
     performance,
     planner,
+    plugs,
     prices,
     roi,
     shift,
@@ -156,7 +157,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.65.1", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.66.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -1167,6 +1168,7 @@ def keep_figures_ready(stop: threading.Event) -> None:
         ("history", more_panels, (), True),
         ("history", upgrade_comparison, ("60",), True),
         ("devices", device_costs, (), False),
+        ("devices", plug_costs, (), False),
         ("devices", heat_pump_and_weather, (), False),
         ("devices", room_comfort, ("comfort",), True),
         ("devices", room_leaks, (), False),
@@ -2580,6 +2582,122 @@ def device_costs() -> dict:
     return result
 
 
+# --- Plugs and appliances ------------------------------------------------------------------------
+
+
+class PlugIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    entity: str = Field(pattern=plugs.SENSOR.pattern)
+    lifetime: str = Field(default="", pattern=r"^$|" + plugs.SENSOR.pattern)
+    since: str = Field(default="", pattern=r"^$|" + plugs.SINCE.pattern)
+    max_kw: float = Field(default=plugs.DEFAULT_MAX_KW, ge=0.1, le=25)
+
+
+class PlugsIn(BaseModel):
+    """The plugs and appliances. `source` is "panda" for a list the Panda Dashboard sent: it
+    then keeps it in step with its own, until it is changed here."""
+
+    devices: list[PlugIn] = Field(default_factory=list, max_length=plugs.MAX_DEVICES)
+    source: str = Field(default="", pattern="^(panda)?$")
+
+
+def plug_settings() -> dict:
+    try:
+        return PlugsIn(**json.loads(database().get_setting(plugs.SETTING) or "{}")).model_dump()
+    except (ValueError, TypeError):
+        return PlugsIn().model_dump()
+
+
+@app.get("/api/plugs/sensors")
+def plug_sensors() -> dict:
+    """Energy counters in Home Assistant, to choose plugs and appliances from."""
+    return {"collecting": settings().collecting, "sensors": plugs.seen}
+
+
+@app.post("/api/plugs/settings")
+def save_plug_settings(body: PlugsIn) -> dict:
+    entities = [device.entity for device in body.devices]
+    if len(set(entities)) != len(entities):
+        raise HTTPException(status_code=422, detail="Each device needs its own energy sensor")
+    for device in body.devices:
+        if device.since and plugs.first_day(device.since) is None:
+            raise HTTPException(status_code=422, detail=f"{device.since} is not a date")
+    database().set_setting(plugs.SETTING, body.model_dump_json())
+    plugs.load(database())  # the collector reads the new ones from its next poll
+    return plug_costs.fresh()
+
+
+@app.get("/api/plugs")
+@kept
+def plug_costs() -> dict:
+    """What each plug and appliance used and cost today, this week (from Monday), this month,
+    this year and in its lifetime, and by month."""
+    zone = local_timezone()
+    now = datetime.now(UTC)
+    today_local = now.astimezone(zone).date()
+    stored = plug_settings()
+    chosen = plugs.parse(stored)
+    result: dict = {
+        "configured": database().get_setting(plugs.SETTING) is not None,
+        "settings": stored,
+        "devices": [],
+        "months": [],
+    }
+    if not chosen:
+        return result
+    rates = schedule()
+    read = plugs.state(database())
+    version = figures_version()
+    begun, held, work_from = {}, {}, {}
+    for device in chosen:
+        first = database().first_plug_hour(device.entity)
+        if first is None:
+            continue
+        begun[device] = datetime.fromtimestamp(first, UTC).astimezone(zone).date()
+        # Days that are over are kept, as for Running costs by device.
+        kind = f"plug:{device.entity}:{device.max_kw:g}"
+        held[device], work_from[device] = kept_days(kind, version, begun[device], now)
+    if begun:
+        since = datetime.combine(min(work_from.values()), clock(0), zone)
+        samples = counter_samples(plugs.HOUSE, since - timedelta(days=1), HALF_HOURLY, now)
+        counters = {name: Counter(series, HALF_HOURLY_GAP) for name, series in samples.items()}
+        price = plugs.hour_price(counters, rates, zone)
+    starts = {
+        "today": today_local,
+        "week": today_local - timedelta(days=today_local.weekday()),
+        "month": today_local.replace(day=1),
+        "year": today_local.replace(month=1, day=1),
+    }
+    months: dict[str, dict] = {}
+    for device in chosen:
+        row: dict = {"entity": device.entity, "name": device.name, "since": begun.get(device)}
+        days: dict[date, dict] = {}
+        if device in begun:
+            first = work_from[device]
+            midnight = datetime.combine(first, clock(0), zone)
+            hours = database().plug_hours(device.entity, int(midnight.timestamp()))
+            fresh = plugs.daily(hours, first, today_local, price, device.max_kw, zone)
+            # Only days whose every hour has been read from Home Assistant.
+            read_to = datetime.fromtimestamp(read.get(device.entity, {}).get("to", 0), UTC)
+            kind = f"plug:{device.entity}:{device.max_kw:g}"
+            keep_days(kind, version, fresh, min(now, read_to))
+            days = {**held[device], **fresh}
+        row.update({name: plugs.added(days, day) for name, day in starts.items()})
+        reading = read.get(device.lifetime, {}).get("reading") if device.lifetime else None
+        row["lifetime"] = plugs.lifetime(
+            device, plugs.added(days), begun.get(device), reading, rates
+        )
+        result["devices"].append(row)
+        for day, figures in days.items():
+            entry = months.setdefault(f"{day:%Y-%m}", {}).setdefault(
+                device.entity, {"kwh": 0.0, "gbp": 0.0}
+            )
+            entry["kwh"] += figures["kwh"]
+            entry["gbp"] += figures["gbp"]
+    result["months"] = [{"month": m, "devices": months[m]} for m in sorted(months)]
+    return result
+
+
 # --- Averages per day ---------------------------------------------------------------------------
 
 
@@ -2872,6 +2990,7 @@ BACKUP_SETTINGS = (
     "supply",
     "overnight",
     "comfort",
+    "plugs",
 )
 BACKUP_FORMAT = 1
 
@@ -2982,6 +3101,7 @@ async def restore_backup(request: Request, dry_run: bool = True) -> dict:
             ) from exc
         prices.forget()
         comfort.load(database())
+        plugs.load(database())
         clear_caches()
         price_refresh.set()
     return {"restored": not dry_run, "found": found}
