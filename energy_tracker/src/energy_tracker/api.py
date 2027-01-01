@@ -157,7 +157,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.67.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.68.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -2677,6 +2677,59 @@ def offer_plugs(body: PlugsIn) -> dict:
     return store_plugs(stored)
 
 
+def worked_plug_days(chosen: list[plugs.Device], now: datetime) -> dict:
+    """Each device's days so far, oldest first, and the moment its hours have been read up to.
+    Days that are over are kept, as for Running costs by device."""
+    zone = local_timezone()
+    today_local = now.astimezone(zone).date()
+    read = plugs.state(database())
+    version = figures_version()
+    held, work_from = {}, {}
+    for device in chosen:
+        first = database().first_plug_hour(device.entity)
+        if first is None:
+            continue
+        begun = datetime.fromtimestamp(first, UTC).astimezone(zone).date()
+        kind = f"plug:{device.entity}:{device.max_kw:g}"
+        held[device], work_from[device] = kept_days(kind, version, begun, now)
+    if not held:
+        return {}
+    since = datetime.combine(min(work_from.values()), clock(0), zone)
+    samples = counter_samples(plugs.HOUSE, since - timedelta(days=1), HALF_HOURLY, now)
+    counters = {name: Counter(series, HALF_HOURLY_GAP) for name, series in samples.items()}
+    price = plugs.hour_price(counters, schedule(), zone)
+    found = {}
+    for device, first in work_from.items():
+        midnight = datetime.combine(first, clock(0), zone)
+        hours = database().plug_hours(device.entity, int(midnight.timestamp()))
+        fresh = plugs.daily(hours, first, today_local, price, device.max_kw, zone)
+        # Only days whose every hour has been read from Home Assistant.
+        read_to = datetime.fromtimestamp(read.get(device.entity, {}).get("to", 0), UTC)
+        kind = f"plug:{device.entity}:{device.max_kw:g}"
+        keep_days(kind, version, fresh, min(now, read_to))
+        found[device] = ({**held[device], **fresh}, min(now, read_to))
+    return found
+
+
+@app.get("/api/plugs/days")
+@kept
+def plug_days() -> dict:
+    """Each finished day's kWh and cost for every plug and appliance. The Panda Dashboard shows
+    these, so the two apps agree: it has no readings of the house from before Home Assistant
+    began recording the inverter, and this app may."""
+    zone = local_timezone()
+    now = datetime.now(UTC)
+    chosen = plugs.parse(plug_list().model_dump())
+    devices_ = {}
+    for device, (days, read_to) in worked_plug_days(chosen, now).items():
+        devices_[device.entity] = {
+            day.isoformat(): [round(row["kwh"], 3), round(row["gbp"], 4)]
+            for day, row in days.items()
+            if datetime.combine(day + timedelta(days=1), clock(1), zone) <= read_to
+        }
+    return {"devices": devices_}
+
+
 @app.get("/api/plugs")
 @kept
 def plug_costs() -> dict:
@@ -2697,21 +2750,7 @@ def plug_costs() -> dict:
         return result
     rates = schedule()
     read = plugs.state(database())
-    version = figures_version()
-    begun, held, work_from = {}, {}, {}
-    for device in chosen:
-        first = database().first_plug_hour(device.entity)
-        if first is None:
-            continue
-        begun[device] = datetime.fromtimestamp(first, UTC).astimezone(zone).date()
-        # Days that are over are kept, as for Running costs by device.
-        kind = f"plug:{device.entity}:{device.max_kw:g}"
-        held[device], work_from[device] = kept_days(kind, version, begun[device], now)
-    if begun:
-        since = datetime.combine(min(work_from.values()), clock(0), zone)
-        samples = counter_samples(plugs.HOUSE, since - timedelta(days=1), HALF_HOURLY, now)
-        counters = {name: Counter(series, HALF_HOURLY_GAP) for name, series in samples.items()}
-        price = plugs.hour_price(counters, rates, zone)
+    worked = worked_plug_days(chosen, now)
     starts = {
         "today": today_local,
         "week": today_local - timedelta(days=today_local.weekday()),
@@ -2720,25 +2759,14 @@ def plug_costs() -> dict:
     }
     months: dict[str, dict] = {}
     for device in chosen:
-        row: dict = {"entity": device.entity, "name": device.name, "since": begun.get(device)}
-        days: dict[date, dict] = {}
-        if device in begun:
-            first = work_from[device]
-            midnight = datetime.combine(first, clock(0), zone)
-            hours = database().plug_hours(device.entity, int(midnight.timestamp()))
-            fresh = plugs.daily(hours, first, today_local, price, device.max_kw, zone)
-            # Only days whose every hour has been read from Home Assistant.
-            read_to = datetime.fromtimestamp(read.get(device.entity, {}).get("to", 0), UTC)
-            kind = f"plug:{device.entity}:{device.max_kw:g}"
-            keep_days(kind, version, fresh, min(now, read_to))
-            days = {**held[device], **fresh}
+        days: dict[date, dict] = worked[device][0] if device in worked else {}
+        begun = min(days, default=None)
+        row: dict = {"entity": device.entity, "name": device.name, "since": begun}
         row.update({name: plugs.added(days, day) for name, day in starts.items()})
         new_year = starts["year"]
         row["last_year"] = plugs.added(days, new_year.replace(year=new_year.year - 1), new_year)
         reading = read.get(device.lifetime, {}).get("reading") if device.lifetime else None
-        row["lifetime"] = plugs.lifetime(
-            device, plugs.added(days), begun.get(device), reading, rates
-        )
+        row["lifetime"] = plugs.lifetime(device, plugs.added(days), begun, reading, rates)
         result["devices"].append(row)
         for day, figures in days.items():
             entry = months.setdefault(f"{day:%Y-%m}", {}).setdefault(

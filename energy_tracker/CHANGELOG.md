@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.68.0
+
+- **The Panda Dashboard can use this app's figures for plugs and appliances**, day by day, so the two
+  agree. Needs Panda Dashboard 0.3.188 or later.
+- Nothing changes on these pages.
+
+How to check this release: on the Panda Dashboard's Devices page, choose **Lifetime**. Each device's
+cost should match **Lifetime** here, on the Devices page.
+
 ## 0.67.0
 
 - **Plugs and appliances: a Last year column**, between This year and Lifetime. It counts from when

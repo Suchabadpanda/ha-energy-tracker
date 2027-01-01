@@ -183,6 +183,14 @@ def test_the_whole_way_from_home_assistant_to_the_table():
     before = [m for m in data["months"] if m["month"].startswith(str(today.year - 1))]
     expected = sum(m["devices"][PC]["kwh"] for m in before)
     assert (pc["last_year"] or {"kwh": 0})["kwh"] == pytest.approx(expected)
+    # Day by day, for the Panda Dashboard: every finished day, and not today.
+    by_day = client.get("/api/plugs/days").json()["devices"][PC]
+    assert today.isoformat() not in by_day and len(by_day) >= 68
+    for month in data["months"][1:-1]:
+        days = [v for day, v in by_day.items() if day.startswith(month["month"])]
+        if month["month"] < f"{today - timedelta(days=2):%Y-%m}":
+            assert sum(v[0] for v in days) == pytest.approx(month["devices"][PC]["kwh"], abs=0.1)
+            assert sum(v[1] for v in days) == pytest.approx(month["devices"][PC]["gbp"], abs=0.01)
     by_month = sum(m["devices"][PC]["kwh"] for m in data["months"])
     assert by_month == pytest.approx(pc["lifetime"]["kwh"])
 
@@ -370,3 +378,15 @@ def test_a_year_that_is_over_ends_at_new_year():
     last_year = plugs.added(days, date(2026, 1, 1), date(2027, 1, 1))
     assert last_year == {"kwh": 6.0, "gbp": pytest.approx(0.6)}
     assert plugs.added(days, date(2024, 1, 1), date(2025, 1, 1)) is None
+
+
+def test_days_not_yet_read_to_their_end_are_not_handed_over():
+    assert client.get("/api/plugs/days").json() == {"devices": {}}
+    now = datetime.now(UTC).replace(microsecond=0)
+    client.post("/api/plugs/settings", json={"devices": [{"name": "PC", "entity": PC}]})
+    then = now - timedelta(days=3)
+    ask, _ = home_assistant(then, {PC: 0.1}, hours=24 * 10)
+    plugs.collect(api.database(), "ws://ha", "x", then, ask)
+    api.clear_caches()
+    days = client.get("/api/plugs/days").json()["devices"][PC]
+    assert max(days) < then.astimezone(LONDON).date().isoformat()
