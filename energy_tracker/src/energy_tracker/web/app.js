@@ -3204,7 +3204,7 @@ async function refreshDeviceCosts() {
 // --- Plugs and appliances ------------------------------------------------------------------------
 
 const plugsForm = document.getElementById("plugs-form");
-let plugsData = null, plugsFilled = false, plugsUnit = "kwh";
+let plugsData = null, plugsFilled = false, plugsLoaded = [], plugsUnit = "kwh";
 try { if (localStorage.getItem("plugs-unit") === "gbp") plugsUnit = "gbp"; } catch { /* kWh */ }
 const plugKwh = v => (v >= 1000 ? Math.round(v).toLocaleString("en-GB") : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)) + " kWh";
 
@@ -3234,6 +3234,7 @@ function addPlugRow(device = {}) {
 }
 async function fillPlugsForm(s) {
   document.getElementById("plugs-list").replaceChildren();
+  plugsLoaded = s.devices.map(d => d.entity);  // one of these no longer there when saved was removed
   for (const device of s.devices) addPlugRow(device);
   if (!s.devices.length) addPlugRow();
   try {
@@ -3293,7 +3294,7 @@ function renderPlugs(data) {
     "These are part of House load, not on top of it." +
     (data.devices.some(d => d.lifetime?.before_kwh > 0 && d.lifetime.estimated_gbp === null)
       ? " Lifetime is the device's own counter; use from before it was recorded has no cost." : "") +
-    (data.settings.source === "panda" ? " The list comes from the Panda Dashboard, and follows it until you change it here." : "");
+    (data.settings.offered.length ? " Devices added to the Panda Dashboard are added here too." : "");
 }
 function renderPlugMonths(data) {
   const th = (text, className = "num") => Object.assign(document.createElement("th"), { textContent: text, className });
@@ -3330,11 +3331,11 @@ plugsForm?.addEventListener("submit", async event => {
   }).filter(d => d.entity);
   try {
     const data = await sendTariff("api/plugs/settings", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ devices }) });
+      body: JSON.stringify({ devices, loaded: plugsLoaded }) });
     message.textContent = "Saved. A new device's history comes in within a minute or so.";
     plugsFilled = false;
     renderPlugs(data);
-    setTimeout(refreshPlugs, MINUTE);
+    setTimeout(refreshPlugs, 60 * 1000);
   } catch (err) { message.textContent = err.message; }
 });
 async function refreshPlugs() {

@@ -356,9 +356,10 @@ On the Devices page: what each smart plug and appliance used and cost today, thi
 Monday), this month, this year and in its lifetime. **Month by month** has every month since each
 was first recorded, in kWh or cost.
 
-**Choosing them.** With the Panda Dashboard (0.3.186 or later), its list comes across when an
-administrator opens its Devices page, and follows changes made there. Changing the list here
-stops that, and this app's list is then its own. Without it, open **Choose plugs and
+**Choosing them.** With the Panda Dashboard (0.3.187 or later), its devices are added here when an
+administrator opens its Devices page, and changes made there are followed. What you change or
+remove here stays as you left it. A device taken off the dashboard stays here, with its history,
+until you remove it. Without the dashboard, open **Choose plugs and
 appliances** and pick each one's energy sensor: a counter in kWh that Home Assistant keeps
 statistics of. Counters that go back to zero each day or month are fine.
 

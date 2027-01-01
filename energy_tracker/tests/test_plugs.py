@@ -289,3 +289,68 @@ def test_home_assistant_is_asked_over_one_connection():
     assert [list(f) for f in found] == [["a"], ["b"]]
     assert heard[0] == {"type": "auth", "access_token": "token"}
     assert heard[1]["types"] == ["change", "state"] and heard[1]["units"] == {"energy": "kWh"}
+
+
+def pandas(*names):
+    return [
+        {"name": n, "entity": f"sensor.{n.lower()}", "lifetime": "", "since": ""} for n in names
+    ]
+
+
+def offer(*names):
+    return client.post("/api/plugs/offer", json={"devices": pandas(*names)})
+
+
+def names():
+    return [d["name"] for d in client.get("/api/plugs").json()["settings"]["devices"]]
+
+
+def save(devices_, loaded):
+    body = {"devices": devices_, "loaded": [f"sensor.{n.lower()}" for n in loaded]}
+    return client.post("/api/plugs/settings", json=body)
+
+
+def test_a_list_started_here_still_gets_what_the_panda_dashboard_has():
+    # What happened on 1 Jan 2027: one device saved here first, and the other five never came
+    mine = {**pandas("Computer")[0], "since": "2026-01"}
+    client.post("/api/plugs/settings", json={"devices": [mine]})
+    assert offer("Computer", "TV", "Dryer").status_code == 200
+    assert names() == ["Computer", "TV", "Dryer"]
+    found = client.get("/api/plugs").json()["settings"]["devices"][0]
+    assert found["since"] == "2026-01"  # as it was entered here
+
+
+def test_a_form_opened_before_the_list_came_does_not_remove_it():
+    offer("Computer", "TV", "Dryer")
+    save(pandas("Kettle"), loaded=[])
+    assert sorted(names()) == ["Computer", "Dryer", "Kettle", "TV"]
+
+
+def test_what_is_removed_here_stays_removed_until_added_again():
+    offer("Computer", "TV")
+    save(pandas("Computer"), loaded=["Computer", "TV"])
+    assert names() == ["Computer"]
+    offer("Computer", "TV", "Dryer")
+    assert names() == ["Computer", "Dryer"]
+    save(pandas("Computer", "Dryer", "TV"), loaded=["Computer", "Dryer"])
+    save(pandas("Computer", "Dryer"), loaded=["Computer", "Dryer", "TV"])
+    save(pandas("TV"), loaded=[])
+    assert sorted(names()) == ["Computer", "Dryer", "TV"]
+
+
+def test_changes_on_the_panda_dashboard_come_across_but_not_over_changes_made_here():
+    offer("Computer", "TV")
+    renamed = pandas("Computer", "TV")
+    renamed[0]["name"], renamed[1]["since"] = "Office PC", "2024-05"
+    client.post("/api/plugs/offer", json={"devices": renamed})
+    assert names() == ["Office PC", "TV"]
+    save([{**renamed[0], "name": "My PC"}, renamed[1]], loaded=["Computer", "TV"])
+    renamed[0]["name"], renamed[1]["name"] = "Work PC", "Telly"
+    client.post("/api/plugs/offer", json={"devices": renamed})
+    assert names() == ["My PC", "Telly"]
+
+
+def test_a_device_gone_from_the_panda_dashboard_keeps_its_history_here():
+    offer("Computer", "TV")
+    offer("Computer")
+    assert names() == ["Computer", "TV"]

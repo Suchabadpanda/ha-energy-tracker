@@ -157,7 +157,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.66.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.66.1", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -2594,18 +2594,45 @@ class PlugIn(BaseModel):
 
 
 class PlugsIn(BaseModel):
-    """The plugs and appliances. `source` is "panda" for a list the Panda Dashboard sent: it
-    then keeps it in step with its own, until it is changed here."""
+    """The plugs and appliances, as saved on the page. `loaded` is which of them its form had
+    to begin with: one that is no longer there was removed, and one that came from the Panda
+    Dashboard since is not touched. Without it, the list is taken as the whole of it."""
 
     devices: list[PlugIn] = Field(default_factory=list, max_length=plugs.MAX_DEVICES)
-    source: str = Field(default="", pattern="^(panda)?$")
+    loaded: list[str] | None = None
+    source: str = Field(default="", pattern="^(panda)?$")  # Panda 0.3.186 offers its list so
 
 
-def plug_settings() -> dict:
+class PlugList(BaseModel):
+    """What is stored: the list, the last one the Panda Dashboard offered, and what was taken
+    off the list here, so that it is not put back."""
+
+    devices: list[PlugIn] = Field(default_factory=list)
+    offered: list[PlugIn] = Field(default_factory=list)
+    removed: list[str] = Field(default_factory=list)
+
+
+def plug_list() -> PlugList:
     try:
-        return PlugsIn(**json.loads(database().get_setting(plugs.SETTING) or "{}")).model_dump()
+        return PlugList(**json.loads(database().get_setting(plugs.SETTING) or "{}"))
     except (ValueError, TypeError):
-        return PlugsIn().model_dump()
+        return PlugList()
+
+
+def checked_plugs(devices: list[PlugIn]) -> None:
+    entities = [device.entity for device in devices]
+    if len(set(entities)) != len(entities):
+        raise HTTPException(status_code=422, detail="Each device needs its own energy sensor")
+    for device in devices:
+        if device.since and plugs.first_day(device.since) is None:
+            raise HTTPException(status_code=422, detail=f"{device.since} is not a date")
+
+
+def store_plugs(found: PlugList) -> dict:
+    found.devices = found.devices[: plugs.MAX_DEVICES]
+    database().set_setting(plugs.SETTING, found.model_dump_json())
+    plugs.load(database())  # the collector reads the new ones from its next poll
+    return plug_costs.fresh()
 
 
 @app.get("/api/plugs/sensors")
@@ -2616,15 +2643,38 @@ def plug_sensors() -> dict:
 
 @app.post("/api/plugs/settings")
 def save_plug_settings(body: PlugsIn) -> dict:
-    entities = [device.entity for device in body.devices]
-    if len(set(entities)) != len(entities):
-        raise HTTPException(status_code=422, detail="Each device needs its own energy sensor")
-    for device in body.devices:
-        if device.since and plugs.first_day(device.since) is None:
-            raise HTTPException(status_code=422, detail=f"{device.since} is not a date")
-    database().set_setting(plugs.SETTING, body.model_dump_json())
-    plugs.load(database())  # the collector reads the new ones from its next poll
-    return plug_costs.fresh()
+    """Save the list as it was left on the page."""
+    if body.source == "panda":
+        return offer_plugs(body)
+    checked_plugs(body.devices)
+    stored = plug_list()
+    saved = {device.entity for device in body.devices}
+    loaded = saved | {d.entity for d in stored.devices} if body.loaded is None else body.loaded
+    others = [d for d in stored.devices if d.entity not in saved]
+    stored.removed = sorted(
+        ({d.entity for d in others if d.entity in loaded} | set(stored.removed)) - saved
+    )
+    stored.devices = [*body.devices, *(d for d in others if d.entity not in loaded)]
+    return store_plugs(stored)
+
+
+@app.post("/api/plugs/offer")
+def offer_plugs(body: PlugsIn) -> dict:
+    """The Panda Dashboard's list. What it has and this one lacks is added, unless it was
+    removed here. A change made there is followed, unless the device was changed here too.
+    Nothing is taken off: a device gone from the dashboard keeps its history here."""
+    checked_plugs(body.devices)
+    stored = plug_list()
+    before = {device.entity: device for device in stored.offered}
+    offered = {device.entity: device for device in body.devices}
+    stored.devices = [
+        offered[d.entity] if d.entity in offered and d == before.get(d.entity) else d
+        for d in stored.devices
+    ]
+    known = {d.entity for d in stored.devices} | set(stored.removed)
+    stored.devices += [device for entity, device in offered.items() if entity not in known]
+    stored.offered = body.devices
+    return store_plugs(stored)
 
 
 @app.get("/api/plugs")
@@ -2635,7 +2685,7 @@ def plug_costs() -> dict:
     zone = local_timezone()
     now = datetime.now(UTC)
     today_local = now.astimezone(zone).date()
-    stored = plug_settings()
+    stored = plug_list().model_dump()
     chosen = plugs.parse(stored)
     result: dict = {
         "configured": database().get_setting(plugs.SETTING) is not None,

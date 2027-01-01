@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.66.1
+
+- **Plugs and appliances: the Panda Dashboard's devices always come across.** Saving the list here
+  once, even with a single device, used to stop them for good. Now whatever the dashboard has is
+  added. What you change or remove here stays as you left it.
+- Saving the list no longer shows "MINUTE is not defined". It had been saved all the same.
+- No figure changes. Needs Panda Dashboard 0.3.187 or later.
+
+How to check this release: open the Panda Dashboard's Devices page, then this app's. Every plug and
+appliance on the dashboard should be in the table.
+
 ## 0.66.0
 
 - **Plugs and appliances**, on the Devices page: what each smart plug and appliance used and
