@@ -367,6 +367,8 @@ td.verdict-right { color: var(--good); }
 #ov-used .big small { font-size: 18px; color: var(--muted); }
 #ov-used .device-bars { margin-top: 10px; gap: 13px; }
 #ov-used .amount { flex: none; white-space: nowrap; }
+#ov-used .cost-lines { margin-top: 16px; }
+#ov-used .cost-line:first-child { border-top: 1px solid var(--line); padding-top: 10px; }
 @media (max-width: 1000px) {
   .ov-row { flex-wrap: wrap; }
   .ov-row .panel { flex-basis: 38%; }

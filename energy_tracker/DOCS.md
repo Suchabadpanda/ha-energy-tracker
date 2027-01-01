@@ -42,7 +42,9 @@ settings, so a change on one (new rates under Settings, say) shows on the others
   one's share and cost, and arrows of its own to change the year. Devices can only be told
   apart from the first day there are readings for all of them. What the whole house used
   before then, heat pump and car included, is a bar of its own. Running costs by device, on
-  the Devices page, has every month of the split.
+  the Devices page, has every month of the split. Below the bars: what all the electricity
+  used cost, then how much was imported and what that cost, before the standing charge and
+  any export credit. The import is usually the larger with a battery that sells some back.
 
 A notice appears at the top when a fixed price is about to end or published prices are not
 coming in, as on the other pages.
@@ -355,8 +357,8 @@ partly recorded (marked *) can be compared fairly. Choose **By month** or **By y
   readings, the same 30 days last year. Energy changes are shown as a percentage, the net
   cost as an amount per day.
 - **Table**: used, house load, EV charger, heat pump, solar, imported and exported, all in
-  kWh a day; **self-sufficient**, the share of the electricity used that did not have to be
-  bought; **net cost** a day (import less export credit, with the standing charge); and the
+  kWh a day; **self-sufficient**, the share of the electricity used that your solar
+  covered (see Performance); **net cost** a day (import less export credit, with the standing charge); and the
   average outdoor temperature where it was recorded.
 - Below the tiles: weekdays against weekends over the last 90 days, and the busiest and
   quietest days of the last year.
@@ -676,10 +678,10 @@ a web browser instead.
 **Performance** measures how the system is doing over the last 30 days, 90 days, 12 months
 or everything stored, in whole days up to yesterday.
 
-- **Self-sufficiency**: the share of what you used that did not come from the grid.
-  Charging the battery from the grid counts as grid use, so a household that runs mostly
-  on cheap-rate battery power will show a low figure here and a low dear-rate import.
-- **Solar used at home**: the share of what the panels made that was not exported.
+- **Self-sufficiency**: the share of what you used that your solar covered: use, less what
+  was imported, plus what was exported, as a share of use. Solar you sold counts as yours, so
+  cheap electricity stored in the battery and sold back does not push the figure down. What
+  the battery loses in storing does. It stays between 0% and 100%.
 - **Battery efficiency**: energy out for every 100 in. Shown once there are two weeks of
   battery readings, because over a short time the battery may just be fuller or emptier
   than it started.
@@ -737,8 +739,7 @@ home zone, or southern England if that is not set), and the "before" solar is sc
 - **Self-sufficiency** and **Net cost a day**: the change in each.
 
 The table has each figure per day before and after: solar, used, imported, exported,
-dear-rate import, self-sufficiency, solar used at home, net cost and the average outdoor
-temperature. Use, import and cost move with the weather too (more heating in colder weeks),
+dear-rate import, self-sufficiency, net cost and the average outdoor temperature. Use, import and cost move with the weather too (more heating in colder weeks),
 so compare the temperatures before reading much into them. Under two weeks after the
 upgrade, a few unusually sunny or cloudy days can still swing the figures.
 

@@ -16,7 +16,7 @@ import math
 from datetime import date, timedelta
 from functools import lru_cache
 
-from .performance import CHARGE, DISCHARGE, EXPORT, IMPORT, LOAD, SOLAR
+from .performance import CHARGE, DISCHARGE, EXPORT, IMPORT, LOAD, SOLAR, self_sufficiency
 
 DEFAULT_LATITUDE = 51.0  # southern England, if Home Assistant's home zone is not known
 MIN_AFTER_DAYS = 14  # fewer days after than this: the comparison is shown as early
@@ -90,12 +90,7 @@ def _group(days: dict[date, dict], latitude: float) -> dict | None:
         "dear_kwh": average("dear_kwh"),
         "net_gbp": average("net_gbp"),
         "temperature": average("temperature"),
-        "self_sufficiency_percent": round(max(0.0, min(1.0, 1 - imported / used)) * 100, 1)
-        if used and imported is not None
-        else None,
-        "solar_used_percent": round(max(0.0, min(1.0, 1 - exported / solar)) * 100, 1)
-        if solar and exported is not None
-        else None,
+        "self_sufficiency_percent": self_sufficiency(used, imported, exported),
         "clear_sky_kwh": round(sky_total / count, 2),
         # kWh of solar for each kWh per m² a cloudless sky would have given.
         "solar_per_sky": round(solar / sky_total, 3) if solar is not None and sky_total else None,

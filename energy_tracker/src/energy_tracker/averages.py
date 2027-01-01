@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from .performance import self_sufficiency
 from .usage import Counter
 
 LOAD = "load_energy_total"
@@ -60,10 +61,9 @@ def summarise(name: str, rows: list[dict], full_days: int) -> dict:
         out[key] = _average(rows, key)
     used = sum(row.get("used", 0.0) for row in rows)
     imported = sum(row.get("imported", 0.0) for row in rows)
-    # Share of the electricity used that did not have to be bought.
-    out["self_sufficiency_percent"] = (
-        round(max(0.0, min(1.0, 1 - imported / used)) * 100) if used > 0 else None
-    )
+    exported = sum(row.get("exported", 0.0) for row in rows)
+    share = self_sufficiency(used, imported, exported)
+    out["self_sufficiency_percent"] = round(share) if share is not None else None
     return out
 
 

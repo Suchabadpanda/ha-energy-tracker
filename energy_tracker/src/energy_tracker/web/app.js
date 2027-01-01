@@ -1260,12 +1260,10 @@ function renderPerformance(data) {
   const reading = (value, note) => value === null || value === undefined ? undefined : { value, note };
   renderTiles(tiles, [
     { metric: "self", label: "Self-sufficiency", unit: "%", digits: 0 },
-    { metric: "solar", label: "Solar used at home", unit: "%", digits: 0 },
     { metric: "battery", label: "Battery efficiency", unit: "%", digits: 0 },
     { metric: "dear", label: "Dear-rate import", unit: "kWh", digits: 0 },
   ], {
-    self: reading(o.self_sufficiency_percent, "of what you used did not come from the grid"),
-    solar: reading(o.solar_used_percent, "of what the panels made, the rest exported"),
+    self: reading(o.self_sufficiency_percent, "of what you used was covered by your solar"),
     battery: reading(o.battery_efficiency_percent, "out for every 100 in"),
     dear: reading(o.dear_import_kwh, percent(o.dear_import_percent) + " of import, costing " + money(o.dear_import_gbp)),
   });
@@ -1284,7 +1282,7 @@ function renderPerformance(data) {
     const tr = document.createElement("tr");
     const month = new Date(m.month + "-01T00:00").toLocaleDateString([], { month: "short", year: "numeric" });
     tr.append(cell(month, false), cell(kwh(m.solar_kwh)), cell(kwh(m.consumption_kwh)), cell(kwh(m.import_kwh)),
-              cell(kwh(m.export_kwh)), cell(percent(m.self_sufficiency_percent)), cell(percent(m.solar_used_percent)),
+              cell(kwh(m.export_kwh)), cell(percent(m.self_sufficiency_percent)),
               cell(kwh(m.dear_import_kwh)));
     return tr;
   }));
@@ -1456,7 +1454,6 @@ function renderUpgrade(data) {
     ["Exported", kwh(b.exported_kwh), kwh(a.exported_kwh), signed(c.exported_percent)],
     ["Dear-rate import", kwh(b.dear_kwh), kwh(a.dear_kwh), ""],
     ["Self-sufficiency", percent(b.self_sufficiency_percent), percent(a.self_sufficiency_percent), signed(c.self_sufficiency_points, " pts")],
-    ["Solar used at home", percent(b.solar_used_percent), percent(a.solar_used_percent), ""],
     ["Net cost", b.net_gbp === null ? "–" : money(b.net_gbp), a.net_gbp === null ? "–" : money(a.net_gbp),
      c.net_gbp_per_day === null ? "–" : (c.net_gbp_per_day > 0 ? "+" : "") + money(c.net_gbp_per_day)],
     ["Outdoor temperature", b.temperature === null ? "–" : b.temperature.toFixed(1) + " °C",
@@ -2244,10 +2241,9 @@ function renderYearly(data) {
     " than " + (data.year - 1) + "."));
   if (c.saved_gbp > 0) lines.push(moneyLine("Importing at cheaper times saved " + money(c.saved_gbp) +
     " against paying the day rate for everything."));
-  if (y.solar_kwh !== null) lines.push("The panels made " + kwh(y.solar_kwh) + (y.solar_used_percent !== null
-    ? ", of which " + percent(y.solar_used_percent) + " was used at home." : "."));
+  if (y.solar_kwh !== null) lines.push("The panels made " + kwh(y.solar_kwh) + ".");
   if (y.self_sufficiency_percent !== null) lines.push(percent(y.self_sufficiency_percent) +
-    " of the " + kwh(y.consumption_kwh) + " used did not come from the grid.");
+    " of the " + kwh(y.consumption_kwh) + " used was covered by your solar, counting what was exported.");
   const d = data.devices;
   if (d) {
     const parts = [];
@@ -2412,10 +2408,9 @@ function renderSummary(data) {
     (lastYear ? ", and " + change(c.net_gbp, lastYear.cost.net_gbp, money) + " than the same month last year." : "."));
   if (c.saved_gbp > 0) lines.push("Importing at cheaper times saved " + money(c.saved_gbp) +
     " against paying the day rate for everything.");
-  if (m.solar_kwh !== null) lines.push("The panels made " + kwh(m.solar_kwh) + (m.solar_used_percent !== null
-    ? ", of which " + percent(m.solar_used_percent) + " was used at home." : "."));
+  if (m.solar_kwh !== null) lines.push("The panels made " + kwh(m.solar_kwh) + ".");
   if (m.self_sufficiency_percent !== null) lines.push(percent(m.self_sufficiency_percent) +
-    " of the " + kwh(m.consumption_kwh) + " used did not come from the grid.");
+    " of the " + kwh(m.consumption_kwh) + " used was covered by your solar, counting what was exported.");
   if (m.dear_import_kwh > 0) lines.push(kwh(m.dear_import_kwh) + " was bought outside the cheapest rate, costing " +
     money(m.dear_import_gbp) + ".");
   if (m.extra_income_gbp > 0) lines.push("Extra income came to " + money(m.extra_income_gbp) + ".");
@@ -3266,7 +3261,7 @@ function renderAverages(data) {
 
   const notes = [];
   if (recent?.self_sufficiency_percent != null) {
-    notes.push("Over the last 30 days " + recent.self_sufficiency_percent + "% of the electricity used did not have to be bought.");
+    notes.push("Over the last 30 days " + recent.self_sufficiency_percent + "% of the electricity used was covered by your solar, counting what was exported.");
   }
   if (data.weekday?.used != null && data.weekend?.used != null) {
     notes.push("Over the last 90 days you used " + kwh(data.weekday.used) + " on an average weekday and " +
@@ -3312,7 +3307,7 @@ function renderAverages(data) {
   }));
   document.getElementById("averages-hint").textContent =
     "Every figure is an average per day, so months and years of any length compare fairly. * means only part of " +
-    "the period was recorded. Self-sufficient is the share of the electricity used that did not have to be bought. " +
+    "the period was recorded. Self-sufficient is the share of the electricity used that your solar covered, counting what was exported. " +
     "Net cost is import less export credit, with the standing charge. Device figures start when every device " +
     "meter was being read; earlier periods show –.";
 }

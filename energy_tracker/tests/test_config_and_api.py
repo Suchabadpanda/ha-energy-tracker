@@ -261,7 +261,7 @@ def test_monthly_summary_compares_with_other_months():
     days = this["days"]
     assert 28 <= days <= 31 and this["cost"]["import_kwh"] == pytest.approx(days * 12, abs=1)
     assert this["solar_kwh"] == pytest.approx(days * 24, abs=1)
-    assert this["self_sufficiency_percent"] == 75.0
+    assert this["self_sufficiency_percent"] == 87.5  # 2 used, 0.5 bought, 0.25 sold
     assert this["dearest_day"]["value"] >= this["cheapest_day"]["value"]
     assert this["busiest_day"]["value"] == pytest.approx(48.0, abs=2.1)  # a 25-hour day uses more
     assert data["next"] is not None and data["previous"] is not None

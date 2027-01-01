@@ -61,8 +61,7 @@ def test_headline_figures():
         SCHEDULE,
     )
     figures = performance.figures(list(days.values()))
-    assert figures["self_sufficiency_percent"] == 25.0  # 2 used, 1.5 of it imported
-    assert figures["solar_used_percent"] == 50.0  # 1 generated, 0.5 exported
+    assert figures["self_sufficiency_percent"] == 50.0  # 2 used, 1.5 bought, 0.5 sold
     assert figures["dear_import_percent"] == 75.0
     assert figures["battery_efficiency_percent"] is None  # two days is too short to judge
     assert performance.monthly(days)[0]["month"] == "2026-06"
@@ -71,6 +70,16 @@ def test_headline_figures():
     assert performance.figures(long_days)["battery_efficiency_percent"] == 90.0
     empty = performance.figures([])
     assert empty["self_sufficiency_percent"] is None and empty["dear_import_kwh"] == 0
+
+
+def test_self_sufficiency_counts_what_was_sold():
+    share = performance.self_sufficiency
+    # More bought than used, as the battery sells some back: 11915 - 4857 = 7058 of 10843.
+    assert share(10843, 11915, 4857) == 34.9
+    assert share(10.0, 4.0, None) == 60.0  # export not recorded
+    assert share(10.0, 2.0, 5.0) == 100.0  # sold more than it bought
+    assert share(10.0, 12.0, 0.0) == 0.0
+    assert share(0.0, 1.0, 0.0) is None and share(None, 1.0, 0.0) is None
 
 
 def test_bigger_battery_saves_the_price_gap_less_losses():

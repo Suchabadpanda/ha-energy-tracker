@@ -339,6 +339,7 @@ async function refreshOvYear() {
   ovYears = years;
   if (ovMonth) drawMonth(ovMonth);  // it names the month before
   drawOvYear();
+  if (ovUsed) drawOvUsed();  // it gives the year's import
 }
 const ovCostYear = ovYearPicker(ov("year-pick"), drawOvYear);
 function drawOvYear() {
@@ -491,6 +492,19 @@ function drawOvUsed() {
     const share = total ? Math.round(kwh / total * 100) : 0;
     return deviceBar(name, colour, round(kwh) + " kWh", share, share + "%, cost " + money(gbp));
   }));
+  // What it all cost, beside what was bought: with a battery that sells some back, more is
+  // bought than used. The import is as in Costs by year, on the History page.
+  const bought = ovYears?.years.find(y => String(y.year) === year)?.cost;
+  const line = (name, amount, note) => {
+    const box = Object.assign(document.createElement("div"), { className: "cost-line" });
+    box.append(...[["name", name], ["amount", amount], ["note", note]].map(([className, textContent]) =>
+      Object.assign(document.createElement("span"), { className, textContent })));
+    return box;
+  };
+  ov("used-costs").replaceChildren(
+    line("Cost of electricity used", money(parts.reduce((sum, part) => sum + part.gbp, 0)), round(total) + " kWh used"),
+    ...(bought ? [line("Cost of electricity imported", money(bought.import_gbp), round(bought.import_kwh) + " kWh imported" +
+      (data.battery_export && bought.import_kwh > total ? ": more than was used, as the battery stores some and sells some back" : ""))] : []));
 }
 
 // --- Keeping it up to date ------------------------------------------------------------------

@@ -68,6 +68,19 @@ def _share(part: float | None, whole: float | None) -> float | None:
     return round(min(100.0, max(0.0, part / whole * 100)), 1)
 
 
+def self_sufficiency(
+    used: float | None, imported: float | None, exported: float | None
+) -> float | None:
+    """Percentage of what was used that the home's own solar covered, over the period: what
+    was bought, less what was sold, is the part it did not.
+
+    Import alone would not do. A battery that charges from the grid and sells some of it back
+    makes import larger than use, and the answer 0% however much the panels made."""
+    if used is None or imported is None:
+        return None
+    return _share(used - (imported - (exported or 0.0)), used)
+
+
 def _sum(days: list[dict], key: str) -> float | None:
     values = [d[key] for d in days if d[key] is not None]
     return sum(values) if values else None
@@ -79,17 +92,12 @@ def figures(days: list[dict]) -> dict:
     imported, exported = _sum(days, IMPORT), _sum(days, EXPORT)
     charged, discharged = _sum(days, CHARGE), _sum(days, DISCHARGE)
     dear = sum(d["dear_kwh"] for d in days)
-    used_at_home = solar - exported if solar is not None and exported is not None else None
-    met_at_home = load - imported if load is not None and imported is not None else None
     return {
         "solar_kwh": round(solar, 1) if solar is not None else None,
         "consumption_kwh": round(load, 1) if load is not None else None,
         "import_kwh": round(imported, 1) if imported is not None else None,
         "export_kwh": round(exported, 1) if exported is not None else None,
-        # Share of consumption that did not come from the grid.
-        "self_sufficiency_percent": _share(met_at_home, load),
-        # Share of generation that was not exported.
-        "solar_used_percent": _share(used_at_home, solar),
+        "self_sufficiency_percent": self_sufficiency(load, imported, exported),
         # Out per kWh in. Only meaningful over weeks: over a day or two the battery may
         # simply be fuller or emptier than it started.
         "battery_efficiency_percent": (

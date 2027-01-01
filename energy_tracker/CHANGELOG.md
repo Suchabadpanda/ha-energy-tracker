@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.65.0
+
+- **Self-sufficiency counts what you export.** It is now the share of what you used that your
+  solar covered. Before, only import was counted, so a battery that charges at the cheap rate
+  and sells some back showed 0% in most months. Changed everywhere it appears: Averages,
+  Performance, the monthly and yearly reports, and Before and after an upgrade.
+- **Overview, Used in a year: what it cost and what was imported.** Below the bars are the cost
+  of all the electricity used, and how much was imported and what that cost.
+- **Solar used at home has been removed.** It had the same fault: a battery that sells grid
+  power back exports more than the panels made, which showed as 0%.
+- No other figure changes.
+
+How to check this release: on the Overview, step **Used in 2027** back to 2026. The import and
+its cost should match 2026 in **Costs by year**, on the History page. In the **Yearly report**
+for 2026, self-sufficiency should no longer be 0% in most months.
+
 ## 0.64.0
 
 - **Overview: cost and electricity used by calendar year**, in place of the last 12 months. Each
