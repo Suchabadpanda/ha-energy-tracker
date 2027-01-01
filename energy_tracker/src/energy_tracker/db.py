@@ -131,6 +131,7 @@ def _when(seconds: int) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
 
 
+LATEST_SECONDS = 2**62  # later than any reading
 LATE_SECONDS = 15 * 60  # readings older than this on arrival change days already kept
 
 
@@ -284,15 +285,22 @@ class Database:
                     result[metric] = (_when(row[0]), row[1])
         return result
 
-    def series(self, metrics: list[str], since: datetime, bucket_seconds: int) -> dict[str, list]:
-        """Average of each metric in every time bucket since `since`."""
+    def series(
+        self,
+        metrics: list[str],
+        since: datetime,
+        bucket_seconds: int,
+        until: datetime | None = None,
+    ) -> dict[str, list]:
+        """Average of each metric in every time bucket since `since` (and before `until`)."""
+        end = _seconds(until) if until else LATEST_SECONDS
         result: dict[str, list] = {}
         with closing(self._connect()) as conn:
             for metric in metrics:
                 rows = conn.execute(
                     "SELECT (time / ?) * ? AS bucket, avg(value) FROM readings "
-                    "WHERE metric = ? AND time >= ? GROUP BY bucket ORDER BY bucket",
-                    (bucket_seconds, bucket_seconds, metric, _seconds(since)),
+                    "WHERE metric = ? AND time >= ? AND time < ? GROUP BY bucket ORDER BY bucket",
+                    (bucket_seconds, bucket_seconds, metric, _seconds(since), end),
                 ).fetchall()
                 result[metric] = [(_when(bucket), value) for bucket, value in rows]
         return result

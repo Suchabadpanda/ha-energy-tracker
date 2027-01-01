@@ -35,7 +35,9 @@ settings, so a change on one (new rates under Settings, say) shows on the others
   on this month; the arrows step back to earlier ones, as far as the readings go. Its heading
   opens the same month on the History page.
 - **What the month's electricity went on**: each device's cost, as in Cost by device, for the
-  month chosen beside it. Months from before there were readings for each device aren't split.
+  month chosen beside it. **Battery export** is what it cost to store the electricity that was
+  sold back to the grid from the battery, in months when some was. Months from before there
+  were readings for each device aren't split.
 - **Heat pump**: its SCOP this month, today and this year, and month by month. On the 1st it
   shows the month before, as only days that are over count.
 - **Cost in a year**: each month's net cost, January to December, and the year's total. Green,
@@ -104,6 +106,11 @@ Each panel on the Overview is drawn as soon as its figures arrive. The month's c
 in the background, and the page is always given the last one at once. The battery's
 estimated size is worked out once a day and stored, so it is there straight after a
 restart.
+
+The months that are over (the last two years of them) are prepared in the background too,
+the latest first and after everything else, so the arrows on the Overview answer at once.
+After a restart or a change of rates this takes a few minutes; a month you step to before
+its turn is worked out there and then, and its card is dimmed until it is ready.
 
 To keep long-range figures quick, the app also keeps the last reading of each energy counter
 in every half hour in a small summary, filled in as it is needed. The first time after an

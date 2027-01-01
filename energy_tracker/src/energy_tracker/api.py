@@ -157,7 +157,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.69.0", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.70.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -731,17 +731,22 @@ def heat_meter_readings(start: datetime, end: datetime) -> list[list] | None:
     return [found[name] for name in HEAT_METERS]
 
 
-def mode_readings(start: datetime) -> tuple[dict[str, list], list]:
+def mode_readings(start: datetime, end: datetime | None = None) -> tuple[dict[str, list], list]:
     """The heat pump's modes and flow temperature, and hourly outdoor temperatures, since
-    `start` (a little before, for the first reading). Empty when no modes are collected."""
+    `start` (a little before, for the first reading). Empty when no modes are collected.
+
+    For a period that is over, give its `end`: they are read every few seconds, so reading on
+    to today took longer the further back the period was. A day more is read, for a reheat
+    running over the end and readings that froze then."""
     since = start - timedelta(hours=2)
+    until = end + timedelta(days=1) if end else None
     if not database().first_time(heatpump.HOT_WATER_MODE):
         return {}, []
-    modes = database().series(heatpump.METRICS, since, MODE_BUCKET)
+    modes = database().series(heatpump.METRICS, since, MODE_BUCKET, until)
     # A reheat whose readings froze before it was seen to end: ended where they froze.
-    tank = database().series([hotwater.TANK], since, MODE_BUCKET)[hotwater.TANK]
+    tank = database().series([hotwater.TANK], since, MODE_BUCKET, until)[hotwater.TANK]
     modes = heatpump.thawed(modes, tank)
-    outdoor = database().series([weather.METRIC], since, 3600)[weather.METRIC]
+    outdoor = database().series([weather.METRIC], since, 3600, until)[weather.METRIC]
     return modes, outdoor
 
 
@@ -770,7 +775,7 @@ def hot_water_split(
         devices.HEAT_PUMP,
         settings().ev_on_smart_load,
         gap,
-        *mode_readings(start),
+        *mode_readings(start, end),
     )
     measured = {day: kwh for day, kwh in measured.items() if day in days}
     used_on_measured = sum(days[day].get("heat_pump_kwh", 0.0) for day in measured)
@@ -857,6 +862,25 @@ def cost_of_month(samples: dict[str, list], start: datetime, now: datetime, rate
     return cost_since(samples, start, end, local_timezone(), rates, gap=HALF_HOURLY_GAP)
 
 
+def kept_month_cost(start: datetime, now: datetime) -> dict | None:
+    """What the month from `start` cost. Once it has been over for an hour (so readings
+    arriving a little late are in it) it is kept until something it depends on changes."""
+
+    def work() -> dict | None:
+        # Only what the cost needs: the devices' share is worked out (and kept) separately.
+        samples = counter_samples(
+            COST_COUNTERS,
+            start - timedelta(days=1),
+            HALF_HOURLY,
+            following_month(start) + timedelta(days=1),
+        )
+        return cost_of_month(samples, start, now, schedule())
+
+    if following_month(start) + timedelta(hours=1) > now:
+        return work()
+    return _kept.get(("month_cost", month_key(start), db.forgotten), work, lasting=True)
+
+
 @app.get("/api/month")
 def month(
     month: Annotated[
@@ -871,13 +895,6 @@ def month(
     if start > current:
         raise HTTPException(status_code=404, detail="That month has not started yet")
 
-    # Only what the cost needs: the devices' share is worked out (and kept) separately.
-    samples = counter_samples(
-        COST_COUNTERS,
-        start - timedelta(days=1),
-        HALF_HOURLY,
-        following_month(start) + timedelta(days=1),
-    )
     first = first_cost_reading()
     earliest = (
         first.astimezone(local_timezone()).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -890,7 +907,7 @@ def month(
         "is_current": start == current,
         "previous": month_key(previous_month(start)) if start > earliest else None,
         "next": month_key(following_month(start)) if start < current else None,
-        "cost": (cost := cost_of_month(samples, start, now, schedule())),
+        "cost": (cost := kept_month_cost(start, now)),
         "income": income_for(
             start.date(),
             min(
@@ -917,12 +934,19 @@ def month_by_device(key: str, fresh: bool = False) -> dict | None:
     start = month_start(*map(int, key.split("-")))
     over = following_month(start) <= now
     return _kept.get(
-        ("month_by_device", key, db.forgotten),
+        month_by_device_key(key, over),
         lambda: _month_by_device(start),
         fresh=fresh,
         lasting=over,
         max_age=MONTH_DEVICES_SECONDS,
     )
+
+
+def month_by_device_key(key: str, over: bool) -> tuple:
+    # Until the heat pump's figures are ready (just after a restart) a month is worked out
+    # without its efficiency. One that is over would be kept like that for good, so it is
+    # worked out again once they are.
+    return ("month_by_device", key, db.forgotten, over and heat_pump_and_weather.held())
 
 
 def _month_by_device(start: datetime) -> dict | None:
@@ -945,6 +969,41 @@ def this_month_by_device() -> dict | None:
 this_month_by_device.fresh = lambda: month_by_device(
     month_key(local_midnight(datetime.now(UTC), local_timezone())), fresh=True
 )
+
+
+PAST_MONTHS_READY = 24  # how many months that are over are kept ready, the latest first
+
+
+def past_months() -> list[datetime]:
+    """The starts of the months that are over and have readings, the latest first."""
+    first = first_cost_reading()
+    now = datetime.now(UTC)
+    found: list[datetime] = []
+    start = previous_month(local_midnight(now, local_timezone()).replace(day=1))
+    while first and following_month(start) > first and len(found) < PAST_MONTHS_READY:
+        # Left for an hour first, so readings arriving a little late are in it.
+        if following_month(start) + timedelta(hours=1) <= now:
+            found.append(start)
+        start = previous_month(start)
+    return found
+
+
+def past_month_held(start: datetime) -> bool:
+    """Whether everything the Overview shows for a month that is over is ready."""
+    return all(
+        [
+            _kept.holds(("month_cost", month_key(start), db.forgotten)),
+            _kept.holds(month_by_device_key(month_key(start), True)),
+            _kept.holds(past_period_key("month", start, True)),
+        ]
+    )
+
+
+def prepare_past_month(start: datetime) -> None:
+    """Work out what the Overview shows for a month that is over, so its arrows answer at
+    once. All of it is kept until something it depends on changes."""
+    month(month_key(start))
+    past_period("month", start.date())
 
 
 # --- Keeping worked-out figures ready -----------------------------------------------------------
@@ -1222,6 +1281,14 @@ def keep_figures_ready(stop: threading.Event) -> None:
         while (due := _kept.next_due()) and not stop.is_set():
             key, work = due
             attempt(lambda k=key, w=work: _kept.get(k, w, fresh=True))
+        # Last, the months that are over, which the Overview and History step back through.
+        # Anything else that comes up goes first: they carry on after it.
+        if in_use("overview") or in_use("history"):
+            for start in past_months():
+                if stop.is_set() or _kept.wake.is_set():
+                    break
+                if not past_month_held(start):
+                    attempt(lambda s=start: prepare_past_month(s))
         _kept.wake.wait(max(1.0, next_round - time.monotonic()))
 
 
@@ -3409,6 +3476,10 @@ def history_rows(period: str, day: date | None, interval: str) -> tuple[datetime
     return start, end, history.rows(counters, start, end, interval, zone, schedule(), now)
 
 
+def past_period_key(period: str, start: datetime, over: bool) -> tuple:
+    return ("history", period, start.date(), db.forgotten, over or int(time.time() // 60))
+
+
 @app.get("/api/history")
 def past_period(period: PERIOD = "day", day: date | None = None) -> dict:
     """Energy and cost for the day, week, month or year containing `day` (default today).
@@ -3421,7 +3492,7 @@ def past_period(period: PERIOD = "day", day: date | None = None) -> dict:
     start, end = history.period_bounds(period, day or now.astimezone(zone).date(), zone)
     over = end <= local_midnight(now, zone)
     return _kept.get(
-        ("history", period, start.date(), db.forgotten, over or int(time.time() // 60)),
+        past_period_key(period, start, over),
         lambda: _past_period(period, day),
         lasting=over,
     )

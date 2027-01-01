@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.70.0
+
+- **Overview: earlier months open at once.** They got slower the further back you went, as the
+  app read the heat pump's readings from that month right up to today. It now reads only the
+  month's own, and has past months ready in the background. After an update or restart that takes
+  a few minutes; a month you reach before its turn still has to be worked out as you wait.
+- **Overview: Battery export is now in what the month's electricity went on**, as on the History
+  page, so the shares add up to 100%. It shows only in months when the battery sold some back.
+- A month opened on the History page just after a restart could be left without the heat pump's
+  SCOP. It is now filled in once that is ready.
+- No other figure changes.
+
+How to check this release: a few minutes after updating, step back through the months on the
+Overview. Each should appear straight away, and its percentages add up to 100, give or take
+rounding.
+
 ## 0.69.0
 
 - **Overview: arrows to step through the months.** They are beside the month's heading, and change

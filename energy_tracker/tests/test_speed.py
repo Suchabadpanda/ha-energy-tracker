@@ -296,3 +296,139 @@ def test_figures_in_use_are_not_pushed_out_by_newer_ones():
     assert figures() == 1
     assert len(api._kept._values) <= api.CACHE_SIZE  # noqa: SLF001
     assert len(api._kept._working) == 0  # noqa: SLF001 - nothing left behind for old keys
+
+
+def past_months_house(months: int = 3) -> None:
+    """Hourly readings of every counter since part-way through the month `months` ago, with
+    some of the battery sold back each evening."""
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    start = api.local_midnight(now, LONDON).replace(day=1)
+    for _ in range(months):
+        start = api.previous_month(start)
+    t = (start + timedelta(days=4)).astimezone(UTC)
+    counters = dict.fromkeys(devices.ALL_COUNTERS, 1000.0)
+    rows = []
+    while t <= now:
+        hour = t.astimezone(LONDON).hour
+        for name, kwh in {
+            devices.LOAD: 1.5,
+            devices.CIRCUIT: 0.5,
+            devices.HEAT_PUMP: 0.5,
+            devices.IMPORT: 4.5 if hour < 6 else 0.5,
+            devices.CHARGE: 3.0 if hour < 6 else 0.0,
+            devices.DISCHARGE: 1.0 if hour >= 8 else 0.0,
+            devices.EXPORT: 2.0 if hour == 18 else 0.0,
+        }.items():
+            counters[name] += kwh
+        rows += [(t, name, value) for name, value in counters.items()]
+        t += timedelta(hours=1)
+    api.database().insert_readings(rows)
+    api.clear_caches()
+
+
+def test_months_that_are_over_are_prepared_and_then_answer_without_work(monkeypatch):
+    past_months_house()
+    months = api.past_months()
+    keys = [api.month_key(start) for start in months]
+    assert len(keys) in (2, 3) and keys == sorted(keys, reverse=True)  # 2 just after midnight
+    assert api.month_key(datetime.now(LONDON)) not in keys
+    before = {key: api.month(key) for key in keys}
+    api.clear_caches()
+    api.heat_pump_and_weather()  # ready first, as in the background worker
+    assert not any(api.past_month_held(start) for start in months)
+    for start in months:
+        api.prepare_past_month(start)
+    assert all(api.past_month_held(start) for start in months)
+
+    def no_work(*args, **kwargs):
+        raise AssertionError("worked out while someone waits")
+
+    monkeypatch.setattr(api, "counter_samples", no_work)
+    for start, key in zip(months, keys, strict=True):
+        assert api.month(key) == before[key]
+        assert api.past_period("month", start.date())["rows"]
+    # A change to a past day, and they are prepared again.
+    past = int((datetime.now(UTC) - timedelta(days=40)).timestamp()) // 1800 * 1800
+    api.database().save_slot_prices("ha:sensor.rate", [(past, 6.5)])
+    assert not any(api.past_month_held(start) for start in months)
+
+
+def test_the_background_worker_prepares_the_past_months_of_pages_in_use(monkeypatch):
+    import threading
+    import time
+
+    past_months_house()
+    for name in ("battery_size", "heat_pump_and_weather", "drift_found"):
+        ready = api.until_midnight(lambda: {"efficiency": None})
+        ready()
+        monkeypatch.setattr(api, name, ready)
+    monkeypatch.setattr(api, "load_pages_opened", lambda: None)
+
+    class Quick(threading.Event):
+        def wait(self, timeout=None):  # none of the worker's pauses
+            return super().wait(0)
+
+    def run(pages: dict) -> bool:
+        api.clear_caches()
+        monkeypatch.setattr(api, "page_opened", pages)
+        stop = Quick()
+        worker = threading.Thread(target=api.keep_figures_ready, args=(stop,))
+        worker.start()
+        try:
+            limit = time.monotonic() + (20 if pages else 1)
+            while time.monotonic() < limit:
+                if all(api.past_month_held(start) for start in api.past_months()):
+                    return True
+                time.sleep(0.05)
+            return False
+        finally:
+            stop.set()
+            api._kept.wake.set()  # noqa: SLF001
+            worker.join(20)
+
+    assert run({"overview": time.time()})
+    assert not run({})
+
+
+def test_a_past_month_gets_the_heat_pumps_efficiency_once_it_is_ready(monkeypatch):
+    past_months_house()
+    figures = api.until_midnight(lambda: {"efficiency": None})
+    monkeypatch.setattr(api, "heat_pump_and_weather", figures)
+    monkeypatch.setattr(api, "hot_water_split", lambda *args: {})  # as if all were measured
+    monkeypatch.setattr(api, "_heat_pump_efficiency", lambda start, end: {"scop": 3.5})
+    key = api.month_key(api.past_months()[0])
+    assert api.month_by_device(key)["parts"]["heat_pump"]["efficiency"] is None
+    figures()
+    assert api.month_by_device(key)["parts"]["heat_pump"]["efficiency"] == {"scop": 3.5}
+
+
+def test_a_past_months_shares_add_up_with_what_the_battery_sold():
+    past_months_house()
+    split = api.month(api.month_key(api.past_months()[0]))["by_device"]
+    shares = [part["share_percent"] for part in split["parts"].values()]
+    assert split["battery_export"]["share_percent"] > 0
+    assert abs(sum(shares) + split["battery_export"]["share_percent"] - 100) <= 2
+
+
+def test_a_past_months_hot_water_needs_only_that_months_readings(monkeypatch):
+    import house
+
+    house.build(days=75)
+    start = api.past_months()[0]
+    end = api.following_month(start)
+    read = api.mode_readings
+    asked = []
+
+    def watched(since, until=None):
+        asked.append(until)
+        return read(since, until)
+
+    monkeypatch.setattr(api, "mode_readings", watched)
+    bounded = api._month_by_device(start)  # noqa: SLF001
+    assert end in asked
+    assert bounded["parts"]["heat_pump"]["split_measured_days"] >= 28
+    modes, _ = read(start, end)
+    assert max(when for series in modes.values() for when, _ in series) < end + timedelta(days=1)
+    # Reading on to today, as it used to, gives the same figures.
+    monkeypatch.setattr(api, "mode_readings", lambda since, until=None: read(since))
+    assert api._month_by_device(start) == bounded  # noqa: SLF001

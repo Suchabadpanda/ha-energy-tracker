@@ -336,9 +336,16 @@ function drawMonth(month) {
   ov("devices-note").textContent = !split ? "Not split by device: their readings don’t go back this far."
     : split.from ? "From " + ovDate(split.from, { day: "numeric", month: "long" }) + ", when the device readings begin." : "";
   const names = split && { ...deviceNames(split), ev_charger: "Car", rest: "House" };
-  ov("devices-bars").replaceChildren(...Object.entries(split?.parts ?? {}).sort((a, b) => b[1].gbp - a[1].gbp).map(([key, part]) =>
-    deviceBar(names[key], DEVICE_COLOURS[key], money(part.gbp), part.share_percent,
-              part.kwh.toFixed(part.kwh < 100 ? 1 : 0) + " kWh, " + part.share_percent + "%")));
+  const kWh = part => part.kwh.toFixed(part.kwh < 100 ? 1 : 0) + " kWh";
+  const bars = Object.entries(split?.parts ?? {}).sort((a, b) => b[1].gbp - a[1].gbp).map(([key, part]) =>
+    deviceBar(names[key], DEVICE_COLOURS[key], money(part.gbp), part.share_percent, kWh(part) + ", " + part.share_percent + "%"));
+  // Electricity stored in the battery and sold back to the grid: no device used it, but it
+  // was paid for, and the shares only add up with it.
+  const sold = split?.battery_export;
+  if (sold) bars.push(deviceBar("Battery export", "var(--battery)", money(sold.gbp), sold.share_percent,
+    kWh(sold) + " sold from the battery, " + sold.share_percent + "%",
+    "What it cost to store the electricity that was sold back to the grid. The payment for it is in the net cost."));
+  ov("devices-bars").replaceChildren(...bars);
 }
 
 function clearDays() {
