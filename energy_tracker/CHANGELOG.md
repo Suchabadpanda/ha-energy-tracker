@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.69.0
+
+- **Overview: arrows to step through the months.** They are beside the month's heading, and change
+  both its cost and what its electricity went on. It still opens on this month.
+- The month's heading now opens the same month on the History page.
+- No figure changes.
+
+How to check this release: on the Overview, press the left arrow beside the month. The cost should
+be the one the month after gave for it ("December was ..."), and match **Cost in** that month on the
+History page.
+
 ## 0.68.0
 
 - **The Panda Dashboard can use this app's figures for plugs and appliances**, day by day, so the two

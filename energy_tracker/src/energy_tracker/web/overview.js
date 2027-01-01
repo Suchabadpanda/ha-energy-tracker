@@ -234,40 +234,116 @@ function drawStrip() {
     sum("battery") + " from the battery and " + sum("solar") + " straight from solar");
 }
 
-// --- This month --------------------------------------------------------------------------
+// --- A month or a year at a time ------------------------------------------------------------
+
+// The arrows that change the month or year a panel shows. It opens on the latest, and moves on
+// to the next one by itself when that begins unless an earlier one was chosen. Hidden while
+// there is only one to show.
+function ovPicker(box, redraw) {
+  const [earlier, later] = box.querySelectorAll("button");
+  let all = [], chosen = null;
+  const shown = () => (all.includes(chosen) ? chosen : all.at(-1));
+  const step = by => {
+    const next = all[all.indexOf(shown()) + by];
+    if (next === undefined) return;
+    chosen = next === all.at(-1) ? null : next;
+    redraw();
+  };
+  earlier.addEventListener("click", () => step(-1));
+  later.addEventListener("click", () => step(1));
+  // Give it what there is, oldest first; it returns the one to show.
+  return found => {
+    all = found;
+    const one = shown();
+    box.hidden = all.length < 2;
+    earlier.disabled = one === all[0];
+    later.disabled = one === all.at(-1);
+    return one;
+  };
+}
+
+// --- A month: what it cost, and what its electricity went on -----------------------------------
 
 let ovYears = null;
 const ovMonths = () => (ovYears?.years ?? []).flatMap(y => y.months).filter(m => m.cost);
 
-async function refreshOvMonth() {
-  const [month, days] = await Promise.all([
-    getJson("api/month").catch(() => null), getJson("api/history?period=month").catch(() => null)]);
-  if (month) drawMonth(month);
-  if (month?.cost && days) drawDays(month, days);
+let ovMonth = null;       // the month drawn
+let ovThisMonth = null;   // the current month, as the server has it
+let ovMonthAsked = 0;
+const ovMonthPick = ovPicker(ov("month-pick"), () => {
+  nameOvMonth();
+  if (ovMonthChosen() === ovMonth?.key) drawMonth(ovMonth);  // back before another month arrived
+  refreshOvMonth();
+});
+const ovMonthChosen = () =>
+  ovMonthPick([...new Set([...ovMonths().map(m => m.key), ovThisMonth])].filter(Boolean).sort());
+const ovMonthWaiting = on => {
+  for (const id of ["month", "devices"]) document.getElementById("ov-" + id).setAttribute("aria-busy", String(on));
+};
+
+// The headings change at once; the figures are dimmed until the month's own arrive.
+function nameOvMonth() {
+  const key = ovMonthChosen();
+  if (!key) return;
+  const lastYear = key.slice(0, 4) !== (ovThisMonth ?? key).slice(0, 4);
+  const name = ovDate(key + "-01", { month: "long", ...(lastYear ? { year: "numeric" } : {}) });
+  ov("month-name").textContent = name;
+  ov("month-name").href = "history" + (key === ovThisMonth ? "" : "?month=" + key) + "#month-title";
+  ov("devices-title").textContent = "What " + name + "’s electricity went on";
+  ovMonthWaiting(key !== ovMonth?.key);
 }
 
-let ovMonth = null;
-function drawMonth(month) {
+async function refreshOvMonth() {
+  const asked = ++ovMonthAsked, chosen = ovMonthChosen();
+  const past = chosen && chosen !== ovThisMonth ? chosen : null;  // otherwise the server says which
+  const [month, days] = await Promise.all([
+    getJson("api/month" + (past ? "?month=" + past : "")).catch(() => null),
+    getJson("api/history?period=month" + (past ? "&day=" + past + "-01" : "")).catch(() => null)]);
+  if (asked !== ovMonthAsked) return;  // another month was chosen meanwhile
+  if (!month) {
+    // What is drawn stands, unless it is another month's: then say so, and the next refresh tries again.
+    if (past !== null && ovMonth?.key !== past) ov("month-note").textContent = "Not answering. Trying again within a minute.";
+    return;
+  }
+  if (month.is_current) ovThisMonth = month.key;
+  const another = month.key !== ovMonth?.key;
   ovMonth = month;
-  const name = month.month.split(" ")[0];
+  nameOvMonth();
+  drawMonth(month);
+  if (month.cost && days) drawDays(month, days);
+  else if (another) clearDays();
+}
+
+function drawMonth(month) {
   const { cost, income } = month;
-  ov("month-name").textContent = name;
   const after = income?.extra_income_gbp > 0 && income.net_after_income_gbp != null;
   ov("month-cost").textContent = cost ? money(after ? income.net_after_income_gbp : cost.net_gbp) : "–";
   const before = ovMonths().find(m => m.key === month.previous);
-  ov("month-note").textContent = !cost ? "No readings yet this month." : [
-    after ? "Net cost so far, after " + money(income.extra_income_gbp) + " of extra income." : "Net cost so far.",
+  const net = "Net cost" + (month.is_current ? " so far" : "");
+  // The first month of readings usually starts part-way through.
+  const began = !month.previous && cost && new Date(cost.since).getDate() > 1
+    ? new Date(cost.since).toLocaleDateString([], { day: "numeric", month: "long" }) : "";
+  ov("month-note").textContent = !cost ? "No readings " + (month.is_current ? "yet this month." : "for this month.") : [
+    after ? net + ", after " + money(income.extra_income_gbp) + " of extra income." : net + ".",
     before ? ovDate(before.key + "-01", { month: "long" }) + " was " + money(before.total_gbp) + "." : "",
+    began ? "Readings began on " + began + "." : "",
   ].filter(Boolean).join(" ");
 
   const split = month.by_device;
-  ov("devices").hidden = !split;
-  if (!split) return;
-  ov("devices-title").textContent = "What " + name + "’s electricity went on";
-  const names = { ...deviceNames(split), ev_charger: "Car", rest: "House" };
-  ov("devices-bars").replaceChildren(...Object.entries(split.parts).sort((a, b) => b[1].gbp - a[1].gbp).map(([key, part]) =>
+  // Left out where no device is followed. A month from before they were keeps the panel, so that
+  // the page doesn't jump about from month to month.
+  if (split || month.is_current) ov("devices").hidden = !split;
+  ov("devices-note").textContent = !split ? "Not split by device: their readings don’t go back this far."
+    : split.from ? "From " + ovDate(split.from, { day: "numeric", month: "long" }) + ", when the device readings begin." : "";
+  const names = split && { ...deviceNames(split), ev_charger: "Car", rest: "House" };
+  ov("devices-bars").replaceChildren(...Object.entries(split?.parts ?? {}).sort((a, b) => b[1].gbp - a[1].gbp).map(([key, part]) =>
     deviceBar(names[key], DEVICE_COLOURS[key], money(part.gbp), part.share_percent,
               part.kwh.toFixed(part.kwh < 100 ? 1 : 0) + " kWh, " + part.share_percent + "%")));
+}
+
+function clearDays() {
+  ov("days").replaceChildren();
+  for (const id of ["first", "last", "note"]) document.getElementById("ov-days-" + id).textContent = "";
 }
 
 // Each day's net cost: import less export, and the day's standing charge.
@@ -279,7 +355,7 @@ function drawDays(month, data) {
       : r.import_cost_gbp - (r.export_credit_gbp ?? 0) + standing }));
   const known = days.filter(d => d.net !== null);
   const box = ov("days");
-  if (!known.length) { box.replaceChildren(); return; }
+  if (!known.length) { clearDays(); return; }
   const top = Math.max(0, ...known.map(d => d.net)), low = Math.min(0, ...known.map(d => d.net));
   const height = 84, scale = height / Math.max(0.01, top - low);
   const label = (d, options = { day: "numeric", month: "short" }) => new Date(d.day).toLocaleDateString([], options);
@@ -302,44 +378,16 @@ function drawDays(month, data) {
   ov("days-note").textContent = dearest ? "Dearest " + money(dearest.net) + " on " + label(dearest) : "";
 }
 
-// --- A year at a time ----------------------------------------------------------------------
-
-// The arrows that change the year a panel shows. It opens on the latest year, and moves on to
-// the next one by itself in January unless an earlier year was chosen. Hidden while there is
-// only one year to show.
-function ovYearPicker(box, redraw) {
-  const [earlier, later] = box.querySelectorAll("button");
-  let years = [], chosen = null;
-  const shown = () => (years.includes(chosen) ? chosen : years.at(-1));
-  const step = by => {
-    const year = years[years.indexOf(shown()) + by];
-    if (year === undefined) return;
-    chosen = year === years.at(-1) ? null : year;
-    redraw();
-  };
-  earlier.addEventListener("click", () => step(-1));
-  later.addEventListener("click", () => step(1));
-  // Give it the years there are, oldest first; it returns the one to show.
-  return found => {
-    years = found;
-    const year = shown();
-    box.hidden = years.length < 2;
-    earlier.disabled = year === years[0];
-    later.disabled = year === years.at(-1);
-    return year;
-  };
-}
-
 // --- What each month of the year cost --------------------------------------------------------
 
 async function refreshOvYear() {
   const years = await getJson("api/years").catch(() => null);
   if (!years) return;
   ovYears = years;
-  if (ovMonth) drawMonth(ovMonth);  // it names the month before
+  if (ovMonthChosen() === ovMonth?.key && ovMonth) drawMonth(ovMonth);  // it names the month before
   drawOvYear();
 }
-const ovCostYear = ovYearPicker(ov("year-pick"), drawOvYear);
+const ovCostYear = ovPicker(ov("year-pick"), drawOvYear);
 function drawOvYear() {
   const counted = ovYears.years.filter(y => y.months.some(m => m.cost));
   const year = ovCostYear(counted.map(y => y.year));
@@ -473,7 +521,7 @@ async function refreshOvUsed() {
   ovUsed = data;
   drawOvUsed();
 }
-const ovUsedYear = ovYearPicker(ov("used-pick"), drawOvUsed);
+const ovUsedYear = ovPicker(ov("used-pick"), drawOvUsed);
 function drawOvUsed() {
   const data = ovUsed, before = data.before;
   const all = new Set([...(before?.years ?? []), ...data.years].map(y => y.year));

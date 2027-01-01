@@ -383,6 +383,14 @@ def test_the_overview_has_a_year_to_choose_for_costs_and_for_electricity_used():
         assert re.findall(r'aria-label="([^"]+)"', found[1]) == ["Earlier year", "Later year"]
 
 
+def test_the_overview_has_a_month_to_choose_for_its_cost_and_what_it_went_on():
+    import re
+
+    page = client.get("/").text
+    found = re.search(r'id="ov-month-pick"[^>]*hidden>(.*?)</div>', page, re.S)
+    assert re.findall(r'aria-label="([^"]+)"', found[1]) == ["Earlier month", "Later month"]
+
+
 def test_each_page_marks_itself_in_the_row_of_pages():
     for address in PAGE_ADDRESSES:
         name = address.strip("/") or "overview"

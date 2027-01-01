@@ -60,7 +60,13 @@
 
     <div class="ov-row">
     <section class="panel broad" id="ov-month">
-      <h2 class="plain"><a href="history#month-title" id="ov-month-name">This month</a></h2>
+      <div class="ov-head">
+        <h2 class="plain" aria-live="polite"><a href="history#month-title" id="ov-month-name">This month</a></h2>
+        <div class="nav" id="ov-month-pick" role="group" aria-label="Month shown" hidden>
+          <button type="button" aria-label="Earlier month">&lsaquo;</button>
+          <button type="button" aria-label="Later month">&rsaquo;</button>
+        </div>
+      </div>
       <div class="big" id="ov-month-cost">–</div>
       <p id="ov-month-note"></p>
       <div class="plot" id="ov-days"></div>
@@ -69,6 +75,7 @@
 
     <section class="panel" id="ov-devices">
       <h2 class="plain"><a href="devices" id="ov-devices-title">What it went on</a></h2>
+      <p id="ov-devices-note"></p>
       <div class="device-bars" id="ov-devices-bars"></div>
     </section>
 

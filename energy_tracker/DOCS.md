@@ -31,8 +31,11 @@ settings, so a change on one (new rates under Settings, say) shows on the others
   solar, battery and grid, with the cheap-rate hours shaded. Extra cheap slots given that day
   are shaded too. Electricity that went into the battery is not in it until the house uses it.
   Point at the chart for the figures.
-- **This month**: its net cost so far (after extra income), each day's, and the month before.
-- **What the month's electricity went on**: each device's cost, as in Cost by device.
+- **The month**: its net cost (after extra income), each day's, and the month before. It opens
+  on this month; the arrows step back to earlier ones, as far as the readings go. Its heading
+  opens the same month on the History page.
+- **What the month's electricity went on**: each device's cost, as in Cost by device, for the
+  month chosen beside it. Months from before there were readings for each device aren't split.
 - **Heat pump**: its SCOP this month, today and this year, and month by month. On the 1st it
   shows the month before, as only days that are over count.
 - **Cost in a year**: each month's net cost, January to December, and the year's total. Green,
