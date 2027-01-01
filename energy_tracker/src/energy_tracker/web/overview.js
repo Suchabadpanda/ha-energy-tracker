@@ -302,32 +302,76 @@ function drawDays(month, data) {
   ov("days-note").textContent = dearest ? "Dearest " + money(dearest.net) + " on " + label(dearest) : "";
 }
 
-// --- The last 12 months ------------------------------------------------------------------
+// --- A year at a time ----------------------------------------------------------------------
+
+// The arrows that change the year a panel shows. It opens on the latest year, and moves on to
+// the next one by itself in January unless an earlier year was chosen. Hidden while there is
+// only one year to show.
+function ovYearPicker(box, redraw) {
+  const [earlier, later] = box.querySelectorAll("button");
+  let years = [], chosen = null;
+  const shown = () => (years.includes(chosen) ? chosen : years.at(-1));
+  const step = by => {
+    const year = years[years.indexOf(shown()) + by];
+    if (year === undefined) return;
+    chosen = year === years.at(-1) ? null : year;
+    redraw();
+  };
+  earlier.addEventListener("click", () => step(-1));
+  later.addEventListener("click", () => step(1));
+  // Give it the years there are, oldest first; it returns the one to show.
+  return found => {
+    years = found;
+    const year = shown();
+    box.hidden = years.length < 2;
+    box.querySelector("span").textContent = year ?? "";
+    earlier.disabled = year === years[0];
+    later.disabled = year === years.at(-1);
+    return year;
+  };
+}
+
+// --- What each month of the year cost --------------------------------------------------------
 
 async function refreshOvYear() {
   const years = await getJson("api/years").catch(() => null);
   if (!years) return;
   ovYears = years;
   if (ovMonth) drawMonth(ovMonth);  // it names the month before
-  const months = ovMonths().slice(-12);
-  if (!months.length) {
-    ov("year-note").textContent = "No whole months yet.";
+  drawOvYear();
+}
+const ovCostYear = ovYearPicker(ov("year-pick"), drawOvYear);
+function drawOvYear() {
+  const counted = ovYears.years.filter(y => y.months.some(m => m.cost));
+  const year = ovCostYear(counted.map(y => y.year));
+  if (year === undefined) {
+    ov("year-note").textContent = "No readings yet.";
     return;
   }
-  const net = months.map(m => m.total_gbp ?? m.cost.net_gbp);
+  const months = counted.find(y => y.year === year).months;  // all twelve, January first
+  const net = months.map(m => m.cost ? m.total_gbp ?? m.cost.net_gbp : null);
+  const known = net.filter(v => v !== null);
   const income = months.some(m => m.extra_income_gbp > 0);
-  const sum = net.reduce((a, b) => a + b, 0), earning = net.filter(v => v < 0).length;
-  ov("year").querySelector("a").textContent = months.length === 12 ? "The last 12 months" : "So far";
-  ov("year-cost").textContent = money(sum);
-  ov("year-note").textContent = "Net cost" + (income ? " after extra income. " : ". ") +
-    (earning === 1 ? "One month earned more than it cost." : earning ? earning + " months earned more than they cost." : "");
-  const height = 120, top = Math.max(0, ...net), low = Math.min(0, ...net);
+  const earning = known.filter(v => v < 0).length;
+  const current = year === new Date().getFullYear();
+  // The first year of readings usually starts part-way through.
+  const since = new Date(months.find(m => m.cost).cost.since);
+  const began = since - new Date(year, 0, 1) > 36 * 60 * 60 * 1000  // not 1 January, wherever this is read
+    ? since.toLocaleDateString([], { day: "numeric", month: "long" }) : "";
+  ov("year-title").textContent = "Cost in " + year;
+  ov("year-cost").textContent = money(known.reduce((a, b) => a + b, 0));
+  ov("year-note").textContent = [
+    "Net cost" + (current ? " so far" : "") + (income ? " after extra income." : "."),
+    began ? "Readings began on " + began + "." : "",
+    earning === 1 ? "One month earned more than it cost." : earning ? earning + " months earned more than they cost." : "",
+  ].filter(Boolean).join(" ");
+  const height = 120, top = Math.max(0, ...known), low = Math.min(0, ...known);
   const scale = height / Math.max(0.01, top - low), zero = top * scale;
   const name = (m, options) => ovDate(m.key + "-01", options);
-  const svg = ovSvg(480, height, "Net cost by month: " +
-    months.map((m, i) => name(m, { month: "short" }) + " " + money(net[i])).join(", "));
-  // A short history is drawn from the left, at the same width as a full year's.
+  const svg = ovSvg(480, height, "Net cost by month in " + year + ": " +
+    months.flatMap((m, i) => net[i] === null ? [] : name(m, { month: "short" }) + " " + money(net[i])).join(", "));
   net.forEach((v, i) => {
+    if (v === null) return;
     const h = Math.max(1, Math.abs(v) * scale);
     svg.add("rect", { x: i * 40 + 5, width: 30, y: v >= 0 ? zero - h : zero, height: h, rx: 2,
                       fill: v < 0 ? "var(--export)" : "var(--bar-strong)" });
@@ -335,7 +379,7 @@ async function refreshOvYear() {
   svg.add("line", { x1: 0, x2: 480, y1: zero, y2: zero, stroke: "var(--bar)", "stroke-width": 1 });
   svg.add("rect", { x: 0, y: 0, width: 480, height, fill: "transparent" });
   ov("months").replaceChildren(svg);
-  ovTip(ov("months"), svg, 12, i => months[i] && {
+  ovTip(ov("months"), svg, 12, i => net[i] === null ? null : {
     heading: name(months[i], { month: "long", year: "numeric" }), lines: [{ label: "Net cost", text: money(net[i]) }] });
   ov("months-names").replaceChildren(...months.map(m =>
     Object.assign(document.createElement("span"), { textContent: name(m, { month: "narrow" }) })));
@@ -410,25 +454,42 @@ async function refreshOvPayback() {
 
 // --- What the year's electricity went on ---------------------------------------------------
 
-// The same twelve months as the net cost beside it, this one included, so it doesn't start
-// again from nothing every January.
+let ovUsed = null;
 async function refreshOvUsed() {
   const data = await getJson("api/devices").catch(() => null);
   if (!data) return;
   ov("used").hidden = !data.has_data;
   if (!data.has_data) return;
-  const months = data.months.slice(-12);
-  const sum = key => months.reduce((all, m) => all + (m[key] ?? 0), 0);
-  const parts = [["rest", "House", true], ["ev_charger", "Car", data.ev_charger],
-                 ["heat_pump", data.smart_load_label || "Heat pump", data.heat_pump]]
-    .filter(([, , fitted]) => fitted).map(([key, name]) => ({ key, name, kwh: sum(key + "_kwh"), gbp: sum(key + "_gbp") }));
-  const total = parts.reduce((all, part) => all + part.kwh, 0);
-  const whole = kwh => Math.round(kwh).toLocaleString();
-  ov("used-title").textContent = months.length === 12 ? "Used in the last 12 months" : "Used since " + dayText(data.from);
-  ov("used-total").textContent = whole(total);
-  ov("used-bars").replaceChildren(...parts.map(({ key, name, kwh, gbp }) => {
+  ovUsed = data;
+  drawOvUsed();
+}
+const ovUsedYear = ovYearPicker(ov("used-pick"), drawOvUsed);
+function drawOvUsed() {
+  const data = ovUsed, before = data.before;
+  const all = new Set([...(before?.years ?? []), ...data.years].map(y => y.year));
+  const year = ovUsedYear([...all].sort());
+  const row = data.years.find(y => y.year === year), whole = before?.years.find(y => y.year === year);
+  const day = iso => ovDate(iso, { day: "numeric", month: "long" });
+  const parts = !row ? [] : [["rest", "House", true], ["ev_charger", "Car", data.ev_charger],
+                             ["heat_pump", data.smart_load_label || "Heat pump", data.heat_pump]]
+    .filter(([, , fitted]) => fitted)
+    .map(([key, name]) => ({ name, colour: DEVICE_COLOURS[key], kwh: row[key + "_kwh"] ?? 0, gbp: row[key + "_gbp"] ?? 0 }));
+  // Before every device had a meter, only what the whole house used is known.
+  if (whole) parts.push({ name: row ? "Whole house before " + day(data.from) : "Whole house", colour: "var(--bar-strong)",
+                          kwh: whole.kwh, gbp: whole.gbp });
+  const total = parts.reduce((sum, part) => sum + part.kwh, 0);
+  const round = kwh => Math.round(kwh).toLocaleString();
+  ov("used-title").textContent = "Used in " + year;
+  ov("used-total").textContent = round(total);
+  const began = before?.from ?? data.from;
+  ov("used-note").textContent = [
+    began.startsWith(year) && !began.endsWith("-01-01") ? "Readings began on " + day(began) + "." : "",
+    whole && row ? "Split by device from " + day(data.from) + "." : whole ? "Not split by device: that began in " +
+      ovDate(data.from, { month: "long", year: "numeric" }) + "." : "",
+  ].filter(Boolean).join(" ");
+  ov("used-bars").replaceChildren(...parts.map(({ name, colour, kwh, gbp }) => {
     const share = total ? Math.round(kwh / total * 100) : 0;
-    return deviceBar(name, DEVICE_COLOURS[key], whole(kwh) + " kWh", share, share + "%, cost " + money(gbp));
+    return deviceBar(name, colour, round(kwh) + " kWh", share, share + "%, cost " + money(gbp));
   }));
 }
 

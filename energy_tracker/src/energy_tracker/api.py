@@ -156,7 +156,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(thread.join, 10)
 
 
-app = FastAPI(title="Energy Tracker", version="0.63.1", lifespan=lifespan)
+app = FastAPI(title="Energy Tracker", version="0.64.0", lifespan=lifespan)
 # The page and its chart data are mostly text: sent compressed, they are a quarter the size.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -2515,6 +2515,44 @@ def device_days() -> dict:
     }
 
 
+def whole_house_before(split: date) -> dict | None:
+    """What the whole house used, heat pump and car included, on the days before every device
+    counter was being read (`split`, the first day of `device_days`): in all and by year.
+    None if there are no such days. They are over and done with, so each is worked out once
+    and kept."""
+    first = [database().first_time(name) for name in (devices.LOAD, devices.IMPORT)]
+    if not all(first):
+        return None
+    zone = local_timezone()
+    now = datetime.now(UTC)
+    begun = max(first).astimezone(zone)
+    if begun.date() >= split:
+        return None
+    version = figures_version()
+    days, needed = kept_days("whole_house", version, begun.date(), now)
+    if needed < split:
+        work_from = max(begun, datetime(needed.year, needed.month, needed.day, tzinfo=zone))
+        end = datetime(split.year, split.month, split.day, tzinfo=zone)
+        names = [devices.LOAD, devices.IMPORT, *devices.SOLAR_COUNTERS, *devices.BATTERY_COUNTERS]
+        samples = counter_samples(
+            names, work_from - timedelta(days=1), HALF_HOURLY, end + timedelta(days=1)
+        )
+        counters = {name: Counter(series, HALF_HOURLY_GAP) for name, series in samples.items()}
+        # With no device counters, everything used is "the rest of the house".
+        fresh = devices.daily(counters, work_from, end, zone, schedule())
+        keep_days("whole_house", version, fresh, now)
+        days.update(fresh)
+    days = {day: row for day, row in days.items() if day < split}
+    return {
+        "from": min(days),
+        "to": max(days),
+        "years": [
+            {"year": y["year"], "days": y["days"], "kwh": y["rest_kwh"], "gbp": y["rest_gbp"]}
+            for y in devices.by_month_and_year(days)["years"]
+        ],
+    }
+
+
 @app.get("/api/devices")
 @kept
 def device_costs() -> dict:
@@ -2536,6 +2574,7 @@ def device_costs() -> dict:
                 row.get("battery_export_kwh", 0.0) >= 0.05 for row in days.values()
             ),
             "today": devices.total([days[today_local]]) if today_local in days else None,
+            "before": whole_house_before(min(days)),
             **devices.by_month_and_year(days),
         }
     return result

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.64.0
+
+- **Overview: cost and electricity used by calendar year**, in place of the last 12 months. Each
+  panel opens on this year and has arrows of its own to step to earlier ones.
+- **Electricity used goes back as far as the readings do.** Before there were readings for
+  every device, what the whole house used is shown as one bar, heat pump and car included.
+- Both say when their readings began, if that was part-way through the year shown.
+
+How to check this release: on the Overview, press the left arrow on **Cost in 2027** and on
+**Used in 2027**. Each should show 2026, and the second should have a grey bar for the months
+before the split by device began. The first time after updating, it can take a few minutes.
+
 ## 0.63.1
 
 - **Rooms that lose heat: a room chosen recently is no longer left blank.** A sensor's earlier

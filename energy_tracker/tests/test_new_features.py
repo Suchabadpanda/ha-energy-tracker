@@ -934,6 +934,39 @@ def test_heat_pump_true_cost_and_hot_water_split(monkeypatch):
     assert hp["heating"]["gbp"] + hp["hot_water"]["gbp"] == pytest.approx(hp["gbp"], abs=0.02)
 
 
+def test_the_whole_house_is_given_for_the_days_before_devices_can_be_told_apart():
+    """A car meter from the start and a heat pump's ten days in: the days before are the
+    house's in all, by year, and together with the split days make up all it used."""
+    zone = api.local_timezone()
+    today = api.local_midnight(datetime.now(UTC), zone)
+    begun, split = today - timedelta(days=400), today - timedelta(days=10)
+    counters = {devices.LOAD: 24.0, devices.IMPORT: 24.0, devices.EV: 2.4, devices.HEAT_PUMP: 7.2}
+    rows = [
+        (at, name, day * per_day)
+        for day in range(401)
+        for name, per_day in counters.items()
+        if (at := (begun + timedelta(days=day)).astimezone(UTC)) >= split.astimezone(UTC)
+        or name != devices.HEAT_PUMP
+    ]
+    api.database().insert_readings(rows)
+    api.clear_caches()
+    data = client.get("/api/devices").json()
+    first, last = begun.date(), split.date() - timedelta(days=1)
+    before = data["before"]
+    assert data["from"] == str(split.date())
+    assert (before["from"], before["to"]) == (str(first), str(last))
+    assert sum(y["days"] for y in before["years"]) == (last - first).days + 1
+    assert [y["year"] for y in before["years"]] == [
+        str(year) for year in range(first.year, last.year + 1)
+    ]
+    split_kwh = sum(y["total_kwh"] for y in data["years"])
+    assert sum(y["kwh"] for y in before["years"]) + split_kwh == pytest.approx(400 * 24, abs=2)
+    assert all(y["gbp"] > 0 for y in before["years"])
+    # Kept in the database: working it out again gives the same.
+    api.clear_caches()
+    assert client.get("/api/devices").json()["before"] == before
+
+
 def test_device_figures_start_when_the_heat_pump_readings_do():
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     zone = api.local_timezone()

@@ -374,6 +374,15 @@ def test_every_element_the_overview_fills_in_is_on_it():
         assert f'id="{name}"' in page, name
 
 
+def test_the_overview_has_a_year_to_choose_for_costs_and_for_electricity_used():
+    import re
+
+    page = client.get("/").text
+    for panel in ("year", "used"):
+        found = re.search(rf'id="ov-{panel}-pick"[^>]*hidden>(.*?)</div>', page, re.S)
+        assert re.findall(r'aria-label="([^"]+)"', found[1]) == ["Earlier year", "Later year"]
+
+
 def test_each_page_marks_itself_in_the_row_of_pages():
     for address in PAGE_ADDRESSES:
         name = address.strip("/") or "overview"

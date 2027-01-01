@@ -359,8 +359,14 @@ td.verdict-right { color: var(--good); }
 .ov .months { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); padding-top: 6px; color: var(--muted); font-size: 13px; text-align: center; }
 .ov .device-bars { margin-top: 16px; }
 .ov .progress { margin-top: 26px; }
+.ov-pick { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 4px; }
+.ov-pick .nav { align-items: center; gap: 4px; }
+.ov-pick .nav[hidden] { display: none; }
+.ov-pick .nav span { font-weight: 500; font-variant-numeric: tabular-nums; }
+.ov-pick .nav button { min-width: 40px; min-height: 36px; background: var(--fill); font-size: 18px; line-height: 1; }
 #ov-used .big small { font-size: 18px; color: var(--muted); }
 #ov-used .device-bars { margin-top: 10px; gap: 13px; }
+#ov-used .amount { flex: none; white-space: nowrap; }
 @media (max-width: 1000px) {
   .ov-row { flex-wrap: wrap; }
   .ov-row .panel { flex-basis: 38%; }
